@@ -11,7 +11,8 @@
     "section_system": "System",
     "plugin_inactive": "Plugin inaktiv",
     "plugin_no_route": "Keine UI-Route konfiguriert",
-    "section_services": "Dienste"
+    "section_services": "Dienste",
+    "health_link": "Systemzustand: Core {{coreUp}}/{{coreTotal}}, Plugins {{pluginUp}}/{{pluginTotal}}. Plugin-Verwaltung öffnen"
   },
   "shell": {
     "open_nav": "Navigation öffnen",
@@ -19,7 +20,8 @@
     "loading_plugin": "Plugin wird geladen…",
     "plugin_settings": "Einstellungen: {{name}}",
     "plugin_settings_desc_route": "Konfigurationsseite dieses Plugins öffnen",
-    "plugin_settings_desc_dialog": "Einstellungen dieses Plugins bearbeiten"
+    "plugin_settings_desc_dialog": "Einstellungen dieses Plugins bearbeiten",
+    "navigation": "Navigation"
   },
   "panels": {
     "launcher": "Panels",
@@ -209,7 +211,10 @@
     "key_default_label": "Manuell erstellt",
     "create_key": "Erstellen",
     "mutes_title": "Stummgeschaltete Benachrichtigungen",
-    "mutes_hint": "Ausgewählte Benachrichtigungs-Kategorien aus dem eigenen Feed ausblenden. Reine Anzeige-Präferenz."
+    "mutes_hint": "Ausgewählte Benachrichtigungs-Kategorien aus dem eigenen Feed ausblenden. Reine Anzeige-Präferenz.",
+    "copy_key": "Schlüssel kopieren",
+    "revoke_yes": "Widerrufen",
+    "sessions_revoke_others_confirm": "Alle anderen Sitzungen abmelden?"
   },
   "info_section": {
     "versions_title": "Versionen",
@@ -353,7 +358,8 @@
     "group_direct_perms": "Direkte Berechtigungen der Gruppe",
     "group_direct_perms_hint": "Rechte, die bereits über eine zugewiesene Rolle (oder eine andere Berechtigung) enthalten sind, sind markiert und nicht separat wählbar. Mit „Speichern“ übernehmen.",
     "delete_group_confirm": "Gruppe {{name}} wirklich löschen?",
-    "members_hint": "Änderungen gelten sofort."
+    "members_hint": "Änderungen gelten sofort.",
+    "load_failed": "Die Benutzerliste konnte nicht geladen werden."
   },
   "plugins_page": {
     "page_title": "Plugin-Verwaltung",
@@ -434,7 +440,19 @@
     "update_all_confirm_title": "Alle Plugins aktualisieren?",
     "update_all_confirm_body": "Jedes der folgenden Plugins wird nacheinander auf seine neueste Version gebracht, auf jeder Instanz des Clusters. Der Fortschritt erscheint im Bereich Plugin-Vorgänge.",
     "update_all_confirm_btn": "Alle aktualisieren",
-    "update_all_started": "{{count}} Upgrade(s) gestartet"
+    "update_all_started": "{{count}} Upgrade(s) gestartet",
+    "load_failed": "Die Plugin-Liste konnte nicht geladen werden.",
+    "marketplace_load_failed": "Der Marketplace konnte nicht geladen werden.",
+    "remove_repo": "Quelle entfernen",
+    "remove_repo_body": "{{url}} wird aus dem Marketplace entfernt. Bereits installierte Plugins bleiben erhalten.",
+    "remove_repo_title": "Plugin-Quelle entfernen?",
+    "status_blocked": "Blockiert",
+    "status_degraded": "Eingeschränkt",
+    "status_error": "Fehler",
+    "toast_disabled": "{{name}} wurde deaktiviert.",
+    "toast_enabled": "{{name}} wurde aktiviert.",
+    "toast_reloading": "{{name}} wird neu geladen.",
+    "toast_uninstalling": "{{name}} wird deinstalliert."
   },
   "dashboard": {
     "greeting_morning": "Guten Morgen",
@@ -455,7 +473,13 @@
     "cancel_edit": "Abbrechen",
     "no_ui": "Kein UI",
     "no_plugins": "Keine Plugins installiert.",
-    "go_to_marketplace": "Zum Marketplace"
+    "go_to_marketplace": "Zum Marketplace",
+    "attention_title_one": "{{count}} Plugin meldet einen Fehler",
+    "attention_title_other": "{{count}} Plugins melden einen Fehler",
+    "no_apps_granted": "Für dieses Konto sind noch keine Apps freigegeben.",
+    "vault_state_needs_init": "Nicht initialisiert",
+    "vault_state_needs_unseal": "Versiegelt",
+    "vault_state_ready": "Bereit"
   },
   "editor": {
     "title": "Theme-Editor",
@@ -712,7 +736,17 @@
   "login": {
     "sso_failed": "SSO-Anmeldung fehlgeschlagen.",
     "sso_completing": "Anmeldung wird abgeschlossen…",
-    "back_to_login": "Zurück zum Login"
+    "back_to_login": "Zurück zum Login",
+    "failed": "Anmeldung fehlgeschlagen.",
+    "invalid_credentials": "Benutzername oder Passwort ist falsch.",
+    "or": "oder",
+    "password": "Passwort",
+    "prompt": "Melden Sie sich an",
+    "sso_with": "Mit {{provider}} anmelden",
+    "submit": "Anmelden",
+    "submitting": "Anmelden…",
+    "unreachable": "Der Server ist nicht erreichbar. Verbindung prüfen und erneut versuchen.",
+    "username": "Benutzername"
   },
   "logs": {
     "title": "Logs",
@@ -799,7 +833,8 @@
       "leader_electing": "Wahl läuft…",
       "peers_count": "{{peers}} weitere Instanz(en) aktiv",
       "storage_not_available": "Kein Shared-Storage-Treiber in dieser Core-Version — Plugin-Dateien bleiben instanzlokal"
-    }
+    },
+    "reload": "Neu laden"
   },
   "plugin_settings": {
     "title": "{{name}} — Einstellungen",
@@ -932,5 +967,50 @@
     "instance_skipped": "keine Rückmeldung",
     "instance_installing": "installiert",
     "instance_gone": "Cluster verlassen"
+  },
+  "errors": {
+    "network": "Netzwerkfehler",
+    "plugin_bundle_timeout": "Zeitüberschreitung beim Laden des Plugin-Bundles '{{id}}'",
+    "plugin_ui_unavailable": "Plugin-UI nicht verfügbar",
+    "timeout": "Zeitüberschreitung nach {{seconds}} s",
+    "view_crashed": "Diese Ansicht ist abgestürzt"
+  },
+  "notifications": {
+    "clear_all": "Alle löschen",
+    "clear_all_confirm": "{{count}} löschen",
+    "dismiss": "Entfernen",
+    "empty": "Keine Benachrichtigungen",
+    "label_unread": "Benachrichtigungen, {{count}} ungelesen",
+    "load_failed": "Benachrichtigungen konnten nicht geladen werden.",
+    "mark_all_read": "Alle gelesen",
+    "mark_read": "Als gelesen markieren",
+    "title": "Benachrichtigungen"
+  },
+  "profile_menu": {
+    "label": "Profil"
+  },
+  "vault": {
+    "auto_unseal_running": "Auto-Unseal läuft… bitte warten.",
+    "init_btn": "Vault initialisieren",
+    "init_confirm": "Ich verstehe, dass dieser Vorgang die Vault-Root-Schlüssel generiert.",
+    "init_done": "Vault wurde erfolgreich initialisiert. Warte auf Status-Update…",
+    "init_failed": "Initialisierung fehlgeschlagen",
+    "init_warning_body": "Die Vault-Initialisierung generiert die Root-Schlüssel und speichert sie verschlüsselt. Dieser Schritt kann nicht rückgängig gemacht werden.",
+    "init_warning_title": "Achtung",
+    "initializing": "Initialisiere…",
+    "reachable": "Vault erreichbar",
+    "sealed": "versiegelt",
+    "sealed_prompt": "Die Vault ist versiegelt. Unseal-Schlüssel eingeben.",
+    "setup_subtitle": "Vault-Initialisierung",
+    "setup_title": "Lyndrix Setup",
+    "unreachable": "Vault nicht erreichbar",
+    "unseal_btn": "Entsperren",
+    "unseal_failed": "Entsperren fehlgeschlagen",
+    "unseal_key": "Unseal-Schlüssel",
+    "unseal_key_placeholder": "Schlüssel eingeben…",
+    "unseal_sent": "Unseal-Anfrage gesendet. Warte auf Vault…",
+    "unseal_title": "Vault entsperren",
+    "unsealed": "entsperrt",
+    "unsealing": "Entsperre…"
   }
 }

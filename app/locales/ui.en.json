@@ -11,7 +11,8 @@
     "section_system": "System",
     "plugin_inactive": "Plugin inactive",
     "plugin_no_route": "No UI route configured",
-    "section_services": "Services"
+    "section_services": "Services",
+    "health_link": "System health: core {{coreUp}}/{{coreTotal}}, plugins {{pluginUp}}/{{pluginTotal}}. Open plugin management"
   },
   "shell": {
     "open_nav": "Open navigation",
@@ -19,7 +20,8 @@
     "loading_plugin": "Loading plugin…",
     "plugin_settings": "Settings: {{name}}",
     "plugin_settings_desc_route": "Open the configuration page of this plugin",
-    "plugin_settings_desc_dialog": "Edit the settings of this plugin"
+    "plugin_settings_desc_dialog": "Edit the settings of this plugin",
+    "navigation": "Navigation"
   },
   "panels": {
     "launcher": "Panels",
@@ -209,7 +211,10 @@
     "key_default_label": "Manually created",
     "create_key": "Create",
     "mutes_title": "Muted notifications",
-    "mutes_hint": "Hide selected notification categories from your feed. This is a personal display preference."
+    "mutes_hint": "Hide selected notification categories from your feed. This is a personal display preference.",
+    "copy_key": "Copy key",
+    "revoke_yes": "Revoke",
+    "sessions_revoke_others_confirm": "Sign out all other sessions?"
   },
   "info_section": {
     "versions_title": "Versions",
@@ -353,7 +358,8 @@
     "group_direct_perms": "Direct permissions of the group",
     "group_direct_perms_hint": "Permissions already included through an assigned role (or another permission) are marked and cannot be selected separately. Applied with Save.",
     "delete_group_confirm": "Really delete group {{name}}?",
-    "members_hint": "Changes apply immediately."
+    "members_hint": "Changes apply immediately.",
+    "load_failed": "The user list could not be loaded."
   },
   "plugins_page": {
     "page_title": "Plugin Management",
@@ -434,7 +440,19 @@
     "update_all_confirm_title": "Update all plugins?",
     "update_all_confirm_body": "Every plugin below is upgraded to its newest release, one after another, on every instance of the cluster. Progress appears in the operations panel.",
     "update_all_confirm_btn": "Update all",
-    "update_all_started": "{{count}} upgrade(s) started"
+    "update_all_started": "{{count}} upgrade(s) started",
+    "load_failed": "The plugin list could not be loaded.",
+    "marketplace_load_failed": "The marketplace could not be loaded.",
+    "remove_repo": "Remove source",
+    "remove_repo_body": "{{url}} will be removed from the marketplace. Plugins already installed stay installed.",
+    "remove_repo_title": "Remove plugin source?",
+    "status_blocked": "Blocked",
+    "status_degraded": "Degraded",
+    "status_error": "Error",
+    "toast_disabled": "{{name}} was disabled.",
+    "toast_enabled": "{{name}} was enabled.",
+    "toast_reloading": "{{name}} is reloading.",
+    "toast_uninstalling": "{{name}} is being uninstalled."
   },
   "dashboard": {
     "greeting_morning": "Good morning",
@@ -455,7 +473,13 @@
     "cancel_edit": "Cancel",
     "no_ui": "No UI",
     "no_plugins": "No plugins installed.",
-    "go_to_marketplace": "Go to Marketplace"
+    "go_to_marketplace": "Go to Marketplace",
+    "attention_title_one": "{{count}} plugin reports a fault",
+    "attention_title_other": "{{count}} plugins report a fault",
+    "no_apps_granted": "No apps have been granted to this account yet.",
+    "vault_state_needs_init": "Not initialised",
+    "vault_state_needs_unseal": "Sealed",
+    "vault_state_ready": "Ready"
   },
   "editor": {
     "title": "Theme Editor",
@@ -712,7 +736,17 @@
   "login": {
     "sso_failed": "SSO sign-in failed.",
     "sso_completing": "Completing sign-in…",
-    "back_to_login": "Back to login"
+    "back_to_login": "Back to login",
+    "failed": "Sign-in failed.",
+    "invalid_credentials": "Wrong username or password.",
+    "or": "or",
+    "password": "Password",
+    "prompt": "Sign in",
+    "sso_with": "Sign in with {{provider}}",
+    "submit": "Sign in",
+    "submitting": "Signing in…",
+    "unreachable": "The server cannot be reached. Check the connection and try again.",
+    "username": "Username"
   },
   "logs": {
     "title": "Logs",
@@ -799,7 +833,8 @@
       "leader_electing": "Electing…",
       "peers_count": "{{peers}} other instance(s) alive",
       "storage_not_available": "No shared storage driver in this core version — plugin files stay instance-local"
-    }
+    },
+    "reload": "Reload"
   },
   "plugin_settings": {
     "title": "{{name}} — Settings",
@@ -932,5 +967,50 @@
     "instance_skipped": "no report",
     "instance_installing": "installing",
     "instance_gone": "left the cluster"
+  },
+  "errors": {
+    "network": "Network error",
+    "plugin_bundle_timeout": "Timed out loading the plugin bundle '{{id}}'",
+    "plugin_ui_unavailable": "Plugin UI unavailable",
+    "timeout": "Timed out after {{seconds}} s",
+    "view_crashed": "This view crashed"
+  },
+  "notifications": {
+    "clear_all": "Clear all",
+    "clear_all_confirm": "Clear {{count}}",
+    "dismiss": "Remove",
+    "empty": "No notifications",
+    "label_unread": "Notifications, {{count}} unread",
+    "load_failed": "Notifications could not be loaded.",
+    "mark_all_read": "Mark all read",
+    "mark_read": "Mark as read",
+    "title": "Notifications"
+  },
+  "profile_menu": {
+    "label": "Profile"
+  },
+  "vault": {
+    "auto_unseal_running": "Auto-unseal is running… please wait.",
+    "init_btn": "Initialise Vault",
+    "init_confirm": "I understand that this generates the Vault root keys.",
+    "init_done": "Vault was initialised. Waiting for the status update…",
+    "init_failed": "Initialisation failed",
+    "init_warning_body": "Initialising Vault generates the root keys and stores them encrypted. This step cannot be undone.",
+    "init_warning_title": "Warning",
+    "initializing": "Initialising…",
+    "reachable": "Vault reachable",
+    "sealed": "sealed",
+    "sealed_prompt": "Vault is sealed. Enter the unseal key.",
+    "setup_subtitle": "Vault initialisation",
+    "setup_title": "Lyndrix setup",
+    "unreachable": "Vault unreachable",
+    "unseal_btn": "Unseal",
+    "unseal_failed": "Unseal failed",
+    "unseal_key": "Unseal key",
+    "unseal_key_placeholder": "Enter key…",
+    "unseal_sent": "Unseal request sent. Waiting for Vault…",
+    "unseal_title": "Unseal Vault",
+    "unsealed": "unsealed",
+    "unsealing": "Unsealing…"
   }
 }
