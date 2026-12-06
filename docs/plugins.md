@@ -144,7 +144,17 @@ class MyRecord(Base):
 | `repo_url` | recommended | Source repository URL — used for update checks and marketplace metadata — must point to the canonical `lyndrix-platform` org URL |
 | `notification_endpoints` | as needed | List of `NotificationEndpoint`s the plugin can route through the central [Notification Router](core-components/notification-router.md) |
 | `panels` | optional | Floating, per-user pinnable shell windows rendered from the plugin's React bundle — `[{id, label, icon, description?, default_size?, permission?}]` (see *Panels*, API 1.11) |
+| `kind` | optional | What the plugin is for: `app` (default), `connector`, `card`, `dashboard`, `notifier`, `service` or `theme`. Lower-cased and stripped; an unknown or malformed value is normalised to `app` instead of failing the manifest. Part of `PluginOut` (`GET /api/plugins`), so the plugin manager can filter by it (core 1.13) |
+| `tags` | optional | Up to 12 filter keywords, each `[a-z0-9][a-z0-9-]{0,39}`; lower-cased, stripped, de-duplicated (order kept), invalid ones dropped. Part of `PluginOut` |
 | `ai_instructions` | optional | Markdown the plugin hands to the AI assistant about itself (purpose, API paths, vocabulary, cautions; max 20 kB). Never served to shells — read through `core.api.module_registry` (API 1.11) |
+
+**Kind and tags in the marketplace.** `GET /api/plugins/marketplace` entries carry `kind` and `tags`,
+derived from the repository's GitHub topics: a topic `lyndrix-kind-<kind>` with an allowed kind sets
+`kind` (the first one wins; none means `app`); every other topic becomes a tag (cleaned like manifest
+tags). `lyndrix-kind-*` topics are never tags. The raw `topics` list stays as it was (the collection's
+`plugins.json` already carries each repository's `topics`). Custom repositories report `kind: "app"`
+and `tags: []`. For a plugin that is installed, the entry shows the `kind` and `tags` of the installed
+manifest instead of the topics; the manifest is the source of truth once the code is on disk.
 
 ### Settings actions (API 1.6)
 

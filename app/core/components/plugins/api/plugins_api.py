@@ -48,6 +48,11 @@ class PluginOut(BaseModel):
     # ``ai_instructions`` is deliberately NOT part of this model — it is for the
     # AI assistant plugin (core.api.module_registry), not for shells.
     panels: List[dict] = []
+    # What the plugin is for (app | connector | card | dashboard | notifier | service
+    # | theme) and its filter keywords, straight from the manifest. CORE modules
+    # report their manifest's value too ("app" by default) — ``type`` already says CORE.
+    kind: str = "app"
+    tags: List[str] = []
 
 
 class PluginSettingsUpdate(BaseModel):
@@ -131,6 +136,8 @@ def _to_plugin_out(module_id: str, entry: dict) -> PluginOut:
         runtime=_manager().get_runtime(module_id),
         placement=getattr(manifest, "placement", "any") or "any",
         panels=list(getattr(manifest, "panels", None) or []),
+        kind=getattr(manifest, "kind", "app") or "app",
+        tags=list(getattr(manifest, "tags", None) or []),
     )
 
 
@@ -303,6 +310,13 @@ async def get_marketplace(
 ):
     svc = _plugin_service()
     plugins = await svc.fetch_marketplace_data(force_refresh=force_refresh)
+    # Installed plugins report the kind/tags of their own manifest, not the topics.
+    installed = [
+        (entry["manifest"], _repo_name_for(entry, plugin_id))
+        for plugin_id, entry in _manager().registry.items()
+        if getattr(entry["manifest"], "type", "PLUGIN") == "PLUGIN"
+    ]
+    plugins = svc.apply_installed_kind_and_tags(plugins, installed)
     return {"status": "ok", "count": len(plugins), "plugins": plugins}
 
 
