@@ -41,6 +41,12 @@ is additive: an existing plugin, shell or deployment needs no change.
   start page; a per-user override lives in `/api/me/preferences` under `home.route`. An invalid value is
   rejected on write and falls back to `/dashboard` when it comes from the environment or Vault.
 
+### Fixed
+
+- The image now ships `openssh-client`. The git component builds an `ssh` command for repositories with
+  `auth_type: ssh`, but the image had no `ssh` binary, so every SSH clone, sync and push failed with
+  `ssh: not found`.
+
 ## [1.12.0] - 2026-11-16
 Result of the 2026-11 core audit (cluster, security, bugs, tests). Plugin API **1.14.0** (was 1.13.0).
 Read **Upgrade notes** before rolling out — several defaults became stricter.

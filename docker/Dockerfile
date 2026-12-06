@@ -5,6 +5,7 @@ WORKDIR /app
 # Added 'libffi-dev' and 'ssl-dev' which are often needed for crypto/hvac
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
+    openssh-client \
     gcc \
     libc-dev \
     libmariadb-dev \
