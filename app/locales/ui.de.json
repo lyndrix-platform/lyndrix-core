@@ -4,7 +4,8 @@
     "settings": "Einstellungen",
     "users": "Benutzer",
     "plugins": "Plugin-Verwaltung",
-    "logout": "Abmelden"
+    "logout": "Abmelden",
+    "start_page": "Startseite"
   },
   "sidebar": {
     "section_apps": "Apps",
@@ -209,7 +210,15 @@
     "key_default_label": "Manuell erstellt",
     "create_key": "Erstellen",
     "mutes_title": "Stummgeschaltete Benachrichtigungen",
-    "mutes_hint": "Ausgewählte Benachrichtigungs-Kategorien aus dem eigenen Feed ausblenden. Reine Anzeige-Präferenz."
+    "mutes_hint": "Ausgewählte Benachrichtigungs-Kategorien aus dem eigenen Feed ausblenden. Reine Anzeige-Präferenz.",
+    "start_page_title": "Startseite",
+    "start_page_label": "Nach der Anmeldung öffnen",
+    "start_page_hint": "Gilt nur für dein Konto. Das Dashboard bleibt immer über die Seitenleiste erreichbar.",
+    "start_page_system": "Systemstandard: {{target}}",
+    "start_page_dashboard": "Dashboard (integriert)",
+    "start_page_group_plugins": "Plugin-Seiten",
+    "start_page_saved": "Startseite gespeichert.",
+    "start_page_unavailable": "{{route}} (nicht verfügbar)"
   },
   "info_section": {
     "versions_title": "Versionen",
@@ -434,7 +443,49 @@
     "update_all_confirm_title": "Alle Plugins aktualisieren?",
     "update_all_confirm_body": "Jedes der folgenden Plugins wird nacheinander auf seine neueste Version gebracht, auf jeder Instanz des Clusters. Der Fortschritt erscheint im Bereich Plugin-Vorgänge.",
     "update_all_confirm_btn": "Alle aktualisieren",
-    "update_all_started": "{{count}} Upgrade(s) gestartet"
+    "update_all_started": "{{count}} Upgrade(s) gestartet",
+    "search_label": "Plugins durchsuchen",
+    "search_placeholder": "Name, ID, Beschreibung oder Tag",
+    "kind_filter_label": "Typ",
+    "kind_all": "Alle",
+    "tags_label": "Tags",
+    "tag_filter_by": "Nach Tag „{{tag}}“ filtern",
+    "tag_filter_active": "Tag: {{tag}}",
+    "tag_filter_remove": "Tag-Filter „{{tag}}“ entfernen",
+    "filter_clear": "Filter zurücksetzen",
+    "filter_none_title": "Keine Plugins gefunden",
+    "filter_none_hint": "Kein Plugin passt zu Suche und Filtern.",
+    "kinds": {
+      "app": {
+        "label": "App",
+        "description": "Eigenständige Anwendung mit eigenen Seiten."
+      },
+      "connector": {
+        "label": "Konnektor",
+        "description": "Bindet einen externen Dienst oder ein System an."
+      },
+      "card": {
+        "label": "Karte",
+        "description": "Karte für das Dashboard."
+      },
+      "dashboard": {
+        "label": "Dashboard-Vorlage",
+        "description": "Vorlage für eine Dashboard-Seite."
+      },
+      "notifier": {
+        "label": "Benachrichtigung",
+        "description": "Verschickt Benachrichtigungen über einen Kanal."
+      },
+      "service": {
+        "label": "Dienst",
+        "description": "Dienst im Hintergrund, meist ohne eigene Oberfläche."
+      },
+      "theme": {
+        "label": "Theme",
+        "description": "Farben und Erscheinungsbild der Oberfläche."
+      }
+    },
+    "filter_result": "{{shown}} von {{total}} angezeigt"
   },
   "dashboard": {
     "greeting_morning": "Guten Morgen",
