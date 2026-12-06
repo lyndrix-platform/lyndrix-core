@@ -203,6 +203,11 @@ atomic (``ValueError``, nothing changed). Ids become ``plugin:<id>:<local>`` /
 instance, not persisted; dropped when the plugin stops. ``ManifestPermission``
 and ``ManifestRole`` are accepted as well as dicts.
 
+``user_group_names(username)`` (API 1.15) returns the names of the groups a
+user is a member of — a blocking database read, wrap it in
+``asyncio.to_thread``. Authorise with permissions (``identity.allows``); use
+group names only where membership itself is the question.
+
 Old cores: guard with ``getattr(ctx, "on_lease", None)`` and start the work
 directly when it is missing.
 """
@@ -278,6 +283,17 @@ plugin_service = _lazy("core.components.plugins.logic.plugin_service.plugin_serv
 # Read-only cluster view (instances, leader, leases). Plugins normally use the
 # ctx.* accessors; this is for dashboards/diagnostics.
 cluster_service = _lazy("core.components.cluster.logic.cluster_service.cluster_service")
+
+
+def user_group_names(username: str) -> tuple:
+    """Names of the groups ``username`` belongs to, sorted (API 1.15).
+
+    Blocking database read (wrap in ``asyncio.to_thread``); ``()`` for an
+    unknown user or when the database is unavailable.
+    """
+    from core.components.auth.logic.access_service import get_group_names
+
+    return get_group_names(username)
 
 
 class _ModuleRegistryView:
@@ -388,6 +404,7 @@ __all__ = [
     # Core services (lazy)
     "notification_service",
     "auth_service",
+    "user_group_names",
     "monitor_service",
     "plugin_service",
     "cluster_service",

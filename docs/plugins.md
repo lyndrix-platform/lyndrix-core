@@ -844,6 +844,14 @@ def apply_definitions(ctx, doc: dict) -> None:
   absent there (fail closed).
 - Guard with `getattr(ctx, "register_permissions", None)` to stay loadable on older cores.
 
+### Group membership (core API ≥ 1.15)
+
+`core.api.user_group_names(username)` returns the sorted names of the groups a user is a member of
+(`()` for an unknown user). It is a blocking database read: call it with `asyncio.to_thread` from
+async code. Authorise with permissions (`identity.allows(...)`); use group names only where the
+membership itself is the question, for example to pick the shared account assigned to one of the
+caller's groups.
+
 ## Authentication extensions
 
 Plugins can register custom authentication providers at runtime through the event bus.

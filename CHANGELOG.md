@@ -28,6 +28,8 @@ is additive: an existing plugin, shell or deployment needs no change.
   umbrella or another plugin's permissions. Manifest entries win on a clash. The sets are per instance,
   not persisted, and dropped when the plugin is disabled, reloaded or unloaded. `ManifestPermission` and
   `ManifestRole` are exported from `core.api`. See `docs/plugins.md` → *Runtime permissions and roles*.
+- `core.api.user_group_names(username)` (plugin API 1.15): the names of the groups a user is a member of,
+  for the rare decision that depends on membership itself. Authorisation stays permission-based.
 - **Git component**: topic `git:check_write` answers on `git:status_update` with
   `status: "write_checked"` and `can_push` after a dry-run push that changes neither the remote nor the
   working tree; `git:commit_push` takes optional `author_name`/`author_email` (the committer stays the

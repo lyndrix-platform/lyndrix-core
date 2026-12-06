@@ -87,6 +87,24 @@ def get_effective_permissions(username: str) -> FrozenSet[str]:
     return result
 
 
+def get_group_names(username: str) -> tuple[str, ...]:
+    """Names of the groups ``username`` is a member of, sorted.
+
+    For decisions that depend on membership itself rather than on a permission
+    (e.g. "which shared account is assigned to one of my groups"). A plain
+    database read, not cached: call it through ``asyncio.to_thread`` on the
+    event loop. An unknown user or a database error yields ``()`` — like the
+    permission lookup, it never raises.
+    """
+    try:
+        with db_instance.SessionLocal() as s:
+            user = s.query(User).filter(User.username == username).first()
+            return tuple(sorted(set(user.groups or []))) if user is not None else ()
+    except Exception as exc:
+        log.warning(f"ACCESS: failed to read the groups of '{username}': {exc}")
+        return ()
+
+
 def has_permission(effective: Iterable[str], required: str) -> bool:
     """True when ``required`` is satisfied by the ``effective`` permission set.
 
