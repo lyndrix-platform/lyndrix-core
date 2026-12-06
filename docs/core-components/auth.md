@@ -78,6 +78,18 @@ re-applied. Baseline per-plugin visibility (`plugin:<id>` + `:api:read` to all
 default groups, `:api:write` to `INT_USER`/`INT_ADMIN`) is granted the same way
 on `system:boot_complete` and `plugin:state_changed`.
 
+### Runtime permissions and roles (core 1.13, plugin API 1.15)
+
+Plugins can also register permissions and roles at runtime
+(`ctx.register_permissions` / `ctx.register_roles`, see
+[Plugin development](../plugins.md)). Both registries keep these in a separate
+per-plugin store (`runtime_store.RuntimeStore`): `scan_from_manifests()` and
+`role_registry.sync()` never touch them, a manifest entry with the same id wins,
+and the plugin's set is removed exactly when its context is disposed
+(disable/reload/unload). `runtime_definitions` validates every call as a whole;
+a runtime role may only contain `plugin:<own id>:<local id>` permissions.
+Runtime entries are per instance and not persisted.
+
 ## Configuration touchpoints
 
 Important settings live in `app/config.py`, including:

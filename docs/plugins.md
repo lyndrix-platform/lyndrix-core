@@ -786,6 +786,64 @@ Shell/NiceGUI expose the state colour as `--lx-state-maintenance` (badge `lx-bad
 rail `lx-status-rail--maintenance`, falls back to the paused colour on older servers). Tests:
 `tests/maintenance/` (pure stdlib — they also run on a bare host).
 
+## Runtime permissions and roles (core API ≥ 1.15)
+
+Permissions and roles that are *data* — one view permission per dashboard an admin defines in a
+file, say — cannot live in the manifest. The plugin registers them at runtime (core 1.13.0):
+
+```python
+from core.api import ManifestPermission, ManifestRole   # dicts work as well
+
+def apply_definitions(ctx, doc: dict) -> None:
+    ctx.register_permissions([
+        {"id": "dash.ops.view", "label": "Ops dashboard: view", "icon": "dashboard"},
+        {"id": "dash.ops.edit", "label": "Ops dashboard: edit"},
+    ])
+    ctx.register_roles([
+        {"id": "ops", "label": "Ops",
+         "permissions": ["dash.ops.view", "plugin:lyndrix.plugin.example:dash.ops.edit"],
+         "auto_map_groups": ["INT_USER"]},          # optional, applied once
+    ])
+```
+
+- Ids are namespaced like manifest entries: `plugin:<plugin id>:<id>` and `role:<plugin id>:<id>`.
+  A local id is a slug `[a-z0-9][a-z0-9_.-]{0,63}` — lowercase, **no `:`** — so it can never
+  collide with the generated `api:read`, `api:write` or `route:<path>` ids. Labels are single-line
+  (≤ 100 chars), descriptions ≤ 500 chars, at most 200 permissions and 50 roles per plugin, 200
+  permissions and 10 `auto_map_groups` per role. Input is validated, not normalised: other casing
+  or surrounding whitespace is an error.
+- **Namespace rule:** a runtime role may only contain the plugin's own permissions, written as
+  `<id>` or `plugin:<plugin id>:<id>`. `admin:*`, `api:*`, `feature:*`, `route:*`, `role:*`, the
+  umbrella `plugin:<plugin id>`, the generated `plugin:<plugin id>:api:*`/`:route:*` scopes and
+  other plugins' permissions are rejected. (Manifest roles are unchanged and may still reference
+  qualified ids — they are code the operator installed, not runtime data.)
+- Each call **replaces** the plugin's previous runtime set (`[]` clears it) and is **atomic**: one
+  invalid entry raises `ValueError` and nothing changes — keep the last good set and report the
+  error to the admin.
+- A manifest entry (`custom_permissions`, `roles`) with the same id **wins**; the runtime one is
+  ignored (with a warning in the log).
+- Runtime entries appear in `GET /api/permissions/catalog` and `GET /api/permissions/roles`, and
+  the group editor, `POST /api/permissions/groups/{id}/roles/{role}` and
+  `POST /api/permissions/users/{user}/roles/{role}` accept them without `allow_unknown`.
+- The access cache is invalidated on every change. There is no dedicated SSE topic for permission
+  changes; shells refetch `/api/me/access` as they do after any other permission edit.
+- `auto_map_groups` seeds the role into each named group **once** per (role, group), guarded by
+  the `role_grant_ledger` like a manifest role — an admin who removes it is never overridden, also
+  not after the plugin re-registers. The database work runs off the event loop; when the database
+  is not ready yet, the next role sync (`system:boot_complete`, `plugin:state_changed`) applies it.
+- A user holding only the umbrella `plugin:<plugin id>` (every default group gets it) does **not**
+  hold `plugin:<plugin id>:dash.ops.view`; neither do global `api:read`/`api:write`. Grant the
+  permission or a role that contains it. (The catalog's `implies` map lists every
+  `plugin:<id>:*` under the umbrella for display; `has_permission` does not evaluate it.)
+- **Cleanup:** disable, reload, uninstall and `dispose()` drop the plugin's runtime set. Group and
+  user assignments of a role id stay in the database and simply expand to nothing until the role
+  is registered again.
+- **Cluster:** runtime entries are per instance — not persisted, not replicated by the core. Call
+  `register_*` in `setup(ctx)` on every instance and re-register when a peer announces a change
+  (`ctx.emit(..., cluster=True)`). Until an instance has registered, role-derived permissions are
+  absent there (fail closed).
+- Guard with `getattr(ctx, "register_permissions", None)` to stay loadable on older cores.
+
 ## Authentication extensions
 
 Plugins can register custom authentication providers at runtime through the event bus.
