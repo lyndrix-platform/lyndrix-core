@@ -188,6 +188,21 @@ Emit ``maintenance:*`` locally (no ``cluster=True``); consumers persist
 idempotently in the shared DB. Optional use: ``try: from core.api import
 maintenance except ImportError``.
 
+Runtime permissions and roles (API 1.15)
+----------------------------------------
+Permissions and roles a plugin defines at runtime (e.g. from a file an admin
+edits) instead of in the manifest::
+
+    ctx.register_permissions([{"id": "dash.ops.view", "label": "Ops dashboard"}])
+    ctx.register_roles([{"id": "ops", "label": "Ops", "permissions": ["dash.ops.view"]}])
+
+Each call replaces the plugin's previous runtime set (``[]`` clears) and is
+atomic (``ValueError``, nothing changed). Ids become ``plugin:<id>:<local>`` /
+``role:<id>:<local>``; a runtime role may only contain the plugin's own
+``plugin:<id>:<local>`` permissions. Manifest entries win on a clash. Per
+instance, not persisted; dropped when the plugin stops. ``ManifestPermission``
+and ``ManifestRole`` are accepted as well as dicts.
+
 Old cores: guard with ``getattr(ctx, "on_lease", None)`` and start the work
 directly when it is missing.
 """
@@ -202,6 +217,8 @@ from fastapi import APIRouter  # re-exported so plugins don't need a direct fast
 from core.bus import bus as event_bus, GlobalEventBus
 from core.logger import get_logger
 from core.components.plugins.logic.models import (
+    ManifestPermission,
+    ManifestRole,
     ModuleManifest,
     ModulePermissions,
     NotificationEndpoint,
@@ -345,6 +362,8 @@ __all__ = [
     # Logging
     "get_logger",
     # Plugin models
+    "ManifestPermission",
+    "ManifestRole",
     "ModuleManifest",
     "ModulePermissions",
     "ModuleContext",
