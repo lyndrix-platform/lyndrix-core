@@ -207,7 +207,7 @@ Old cores: guard with ``getattr(ctx, "on_lease", None)`` and start the work
 directly when it is missing.
 """
 
-__api_version__ = "1.14.0"
+__api_version__ = "1.15.0"
 
 from typing import Any, Dict, Literal, Optional
 

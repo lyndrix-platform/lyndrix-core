@@ -86,7 +86,7 @@ from core.api import __api_version__, ModuleManifest
 
 Current stable API version:
 
-- `__api_version__ = "1.14.0"`
+- `__api_version__ = "1.15.0"`
 
 The goal is to give plugin authors a stable surface even when the internal core structure evolves.
 

@@ -9,9 +9,9 @@ Usage::
 
 from datetime import datetime
 
-__version__: str = "1.12.0"
-__version_info__: tuple[int, int, int] = (1, 12, 0)
-__release_date__: str = "2026-11-16"
+__version__: str = "1.13.0"
+__version_info__: tuple[int, int, int] = (1, 13, 0)
+__release_date__: str = "2026-12-06"
 __codename__: str = "Safe Harbor"
 
 # Captured at module import time → effectively tracks application start

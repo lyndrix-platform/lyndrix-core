@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The core is released as the image `ghcr.io/lyndrix-platform/lyndrix-core:<version>`; the version is
 `app/version.py` (a push to `main` builds the image and creates the tag `v<version>`).
 
+## [1.13.0] - Unreleased
+Building blocks for dashboard, connector and card plugins. Plugin API **1.15.0** (was 1.14.0). Everything
+is additive: an existing plugin, shell or deployment needs no change.
+
+### Added
+- **Plugin kind and tags.** `ModuleManifest.kind` (`app` default, `connector`, `card`, `dashboard`,
+  `notifier`, `service`, `theme`; an unknown value becomes `app` instead of failing the manifest) and
+  `ModuleManifest.tags` (up to 12 lower-case keywords). Both are part of `PluginOut` (`GET /api/plugins`)
+  and of every marketplace entry (`GET /api/plugins/marketplace`), where they come from the repository's
+  GitHub topics: `lyndrix-kind-<kind>` sets the kind, every other topic is a tag. For an installed plugin
+  the manifest wins over the topics.
+- **Runtime permissions and roles** (plugin API 1.15): `ctx.register_permissions([...])` and
+  `ctx.register_roles([...])` for definitions a plugin reads at runtime, e.g. from a file an admin edits.
+  Each call replaces the plugin's previous runtime set and is atomic. Ids are namespaced like manifest
+  entries (`plugin:<id>:<local>`, `role:<id>:<local>`); a runtime role may only contain the plugin's own
+  runtime-style permissions, never `admin:*`, `api:*`, `feature:*`, `route:*`, `role:*`, the plugin
+  umbrella or another plugin's permissions. Manifest entries win on a clash. The sets are per instance,
+  not persisted, and dropped when the plugin is disabled, reloaded or unloaded. `ManifestPermission` and
+  `ManifestRole` are exported from `core.api`. See `docs/plugins.md` → *Runtime permissions and roles*.
+- **Git component**: topic `git:check_write` answers on `git:status_update` with
+  `status: "write_checked"` and `can_push` after a dry-run push that changes neither the remote nor the
+  working tree; `git:commit_push` takes optional `author_name`/`author_email` (the committer stays the
+  service identity); `git:sync` and `git:commit_push` take an optional `branch`. Without the new fields
+  both behave as before. What the write check proves and what it does not is in
+  `docs/core-components/git.md`.
+- **Home route**: system setting `HOME_ROUTE` (default `/dashboard`, a same-origin in-app path such as
+  `/apps/<plugin>/<route>`), returned as `home_route` by `GET /api/me/access`. A shell uses it as the
+  start page; a per-user override lives in `/api/me/preferences` under `home.route`. An invalid value is
+  rejected on write and falls back to `/dashboard` when it comes from the environment or Vault.
+
 ## [1.12.0] - 2026-11-16
 Result of the 2026-11 core audit (cluster, security, bugs, tests). Plugin API **1.14.0** (was 1.13.0).
 Read **Upgrade notes** before rolling out — several defaults became stricter.
