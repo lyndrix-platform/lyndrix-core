@@ -3,8 +3,8 @@ import sys
 import logging
 import re
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any, List, Dict, Optional
-from pydantic import Field, ValidationError, model_validator
+from typing import Any, Callable, List, Dict, Optional
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,6 +20,32 @@ _INSECURE_DEFAULTS: Dict[str, str] = {
 }
 
 
+DEFAULT_HOME_ROUTE = "/dashboard"
+_HOME_ROUTE_MAX_CHARS = 200
+
+
+def validate_home_route(value: Any) -> str:
+    """Return ``value`` when it is a safe in-app path, else raise ``ValueError``.
+
+    Accepts a single leading ``/`` path: no ``//`` prefix (protocol-relative URL),
+    no scheme, no whitespace or control characters, no ``..`` segment, at most
+    200 characters.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError("HOME_ROUTE must be a non-empty path starting with '/'")
+    if len(value) > _HOME_ROUTE_MAX_CHARS:
+        raise ValueError(f"HOME_ROUTE must be at most {_HOME_ROUTE_MAX_CHARS} characters")
+    if not value.startswith("/") or value.startswith("//"):
+        raise ValueError("HOME_ROUTE must start with a single '/'")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) or "\\" in value:
+        raise ValueError("HOME_ROUTE must not contain whitespace, control characters or backslashes")
+    if "://" in value or re.match(r"^/[A-Za-z][A-Za-z0-9+.-]*:", value):
+        raise ValueError("HOME_ROUTE must be an in-app path, not a URL")
+    if ".." in value.split("?", 1)[0].split("#", 1)[0].split("/"):
+        raise ValueError("HOME_ROUTE must not contain '..' segments")
+    return value
+
+
 class Settings(BaseSettings):
     """
     Central configuration for Lyndrix Core.
@@ -33,6 +59,9 @@ class Settings(BaseSettings):
     THEME_ENGINE_ENABLED: bool = True
     THEME_DB_OVERRIDES_ENABLED: bool = False
     DEFAULT_THEME_ID: str = "default"
+    # In-app path of the start page ("/" in the shell redirects here). Validated
+    # by ``validate_home_route``; an invalid stored/env value falls back to /dashboard.
+    HOME_ROUTE: str = DEFAULT_HOME_ROUTE
     # --- SERVER ---
     PORT: int = 8081
     STORAGE_SECRET: str = "dev_secret_only"
@@ -447,6 +476,19 @@ class Settings(BaseSettings):
             violations.append("VAULT_SKIP_VERIFY (Vault TLS verification disabled)")
         return violations
 
+    @field_validator("HOME_ROUTE", mode="before")
+    @classmethod
+    def _home_route_or_default(cls, value: Any) -> str:
+        """On load (env, .env, defaults) an invalid value falls back to /dashboard.
+
+        Writes are rejected earlier, by ``EditableSetting.validated``.
+        """
+        try:
+            return validate_home_route(value)
+        except ValueError:
+            _config_log.warning("CONFIG: invalid HOME_ROUTE %r — using %s.", value, DEFAULT_HOME_ROUTE)
+            return DEFAULT_HOME_ROUTE
+
     @model_validator(mode="after")
     def _validate_session_policy(self) -> "Settings":
         mode = (self.LYNDRIX_SESSION_MAX_AGE_LEGACY or "exempt").strip().lower()
@@ -767,6 +809,8 @@ class EditableSetting:
     options: List[str] = dataclass_field(default_factory=list)  # for kind == "select"
     category: str = "Application"
     sensitive: bool = False
+    # Extra rule for the coerced value; raises ``ValueError`` to reject it.
+    check: Optional[Callable[[Any], Any]] = None
 
     @property
     def env_var(self) -> str:
@@ -781,6 +825,8 @@ class EditableSetting:
         value = self.coerce(raw)
         if self.kind == "select" and self.options and value not in self.options:
             raise ValueError(f"{value!r} is not one of {self.options}")
+        if self.check:
+            self.check(value)
         return value
 
     def coerce(self, raw: Any) -> Any:
@@ -830,6 +876,10 @@ EDITABLE_SETTINGS: List[EditableSetting] = [
     EditableSetting("DEFAULT_THEME_ID", "Default Theme ID",
                     "Identifier of the theme applied by default.",
                     category="Theming"),
+    EditableSetting("HOME_ROUTE", "Home Route",
+                    "In-app path of the start page, e.g. /dashboard or a plugin page "
+                    "(/apps/<plugin>/<route>). Users can override it in their preferences.",
+                    category="Application", check=validate_home_route),
     # ── Plugins ──────────────────────────────────────────────────────────────
     EditableSetting("LYNDRIX_PLUGINS_DESIRED", "Desired Plugins",
                     "Comma-separated plugin specs to reconcile on boot: "

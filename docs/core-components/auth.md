@@ -125,7 +125,7 @@ The React frontend authenticates through the same provider chain:
 - `POST /api/auth/login` runs the **full provider chain** (local + LDAP share the credentials form) and returns a `web-session` token.
 - `GET /api/auth/providers` — unauthenticated discovery the login page reads *before* login; each `redirect`-kind provider renders an SSO button.
 - `GET /api/auth/oidc/start` → IdP → callback mints the session token server-side and hands the SPA a **one-time exchange code** (`POST /api/auth/token-exchange`) — the token is never placed in a redirect URL.
-- `GET /api/me/access` — the server-derived effective-access view (`permissions[]` + per-plugin `visible`/`can_read`/`can_write`/`routes`) the React shell uses to gate the sidebar, routes and dashboard sections. All enforcement stays server-side; the UI only decides what to render.
+- `GET /api/me/access` — the server-derived effective-access view (`permissions[]` + per-plugin `visible`/`can_read`/`can_write`/`routes` + `home_route`, the validated `HOME_ROUTE` start page) the React shell uses to gate the sidebar, routes and dashboard sections. All enforcement stays server-side; the UI only decides what to render.
 
 ## API authentication and authorization
 

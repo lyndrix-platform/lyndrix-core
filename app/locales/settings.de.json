@@ -9,6 +9,7 @@
     "THEME_ENGINE_ENABLED": "Theme-Engine aktiv",
     "THEME_DB_OVERRIDES_ENABLED": "Theme-DB-Overrides aktiv",
     "DEFAULT_THEME_ID": "Standard-Theme",
+    "HOME_ROUTE": "Startseite",
     "LYNDRIX_PLUGINS_DESIRED": "Gewünschte Plugins",
     "LYNDRIX_PLUGINS_AUTO_UPDATE": "Plugins beim Neustart automatisch aktualisieren",
     "LYNDRIX_PLUGIN_COLLECTION_URL": "Plugin-Sammlung (URL)"
@@ -23,6 +24,7 @@
     "THEME_ENGINE_ENABLED": "Aktiviert die dynamische Theme-Engine.",
     "THEME_DB_OVERRIDES_ENABLED": "Erlaubt in der Datenbank gespeicherte Theme-Overrides.",
     "DEFAULT_THEME_ID": "Kennung des standardmäßig angewendeten Themes.",
+    "HOME_ROUTE": "Interner Pfad der Startseite, z. B. /dashboard oder eine Plugin-Seite (/apps/<plugin>/<route>). Benutzer können ihn in ihren Einstellungen überschreiben.",
     "LYNDRIX_PLUGINS_DESIRED": "Kommagetrennte Plugin-Specs, die beim Boot abgeglichen werden: https://github.com/org/repo[@version].",
     "LYNDRIX_PLUGINS_AUTO_UPDATE": "Installierte Plugins beim Neustart automatisch auf die neueste Version aktualisieren.",
     "LYNDRIX_PLUGIN_COLLECTION_URL": "Git-URL der Plugin-Sammlung/Registry für den Marktplatz."
