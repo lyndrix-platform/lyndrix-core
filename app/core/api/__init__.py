@@ -208,6 +208,11 @@ user is a member of — a blocking database read, wrap it in
 ``asyncio.to_thread``. Authorise with permissions (``identity.allows``); use
 group names only where membership itself is the question.
 
+``user_permission_checker(username)`` (API 1.15) returns ``permission -> bool``
+for a user as the core judges an unscoped login of that user now (superadmin
+flag included; unknown user denies everything). Use it where a plugin acts for
+a user without their request, e.g. re-checking a long-lived stream. Blocking.
+
 Old cores: guard with ``getattr(ctx, "on_lease", None)`` and start the work
 directly when it is missing.
 """
@@ -294,6 +299,19 @@ def user_group_names(username: str) -> tuple:
     from core.components.auth.logic.access_service import get_group_names
 
     return get_group_names(username)
+
+
+def user_permission_checker(username: str):
+    """``permission -> bool`` for ``username`` as the core judges an unscoped
+    login of that user right now (API 1.15) — for work done on a user's behalf
+    without their request at hand, such as re-checking an open stream.
+
+    Blocking database read (wrap in ``asyncio.to_thread``). Unknown user or
+    unavailable database: every permission is denied.
+    """
+    from core.api.security import permission_checker_for
+
+    return permission_checker_for(username)
 
 
 class _ModuleRegistryView:
@@ -405,6 +423,7 @@ __all__ = [
     "notification_service",
     "auth_service",
     "user_group_names",
+    "user_permission_checker",
     "monitor_service",
     "plugin_service",
     "cluster_service",

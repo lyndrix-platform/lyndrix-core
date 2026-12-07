@@ -30,6 +30,9 @@ is additive: an existing plugin, shell or deployment needs no change.
   `ManifestRole` are exported from `core.api`. See `docs/plugins.md` → *Runtime permissions and roles*.
 - `core.api.user_group_names(username)` (plugin API 1.15): the names of the groups a user is a member of,
   for the rare decision that depends on membership itself. Authorisation stays permission-based.
+- `core.api.user_permission_checker(username)` (plugin API 1.15): a `permission -> bool` check for a user as
+  the core judges an unscoped login of that user now, superadmin flag included. For streams and jobs that act
+  for a user without their request at hand; an unknown user denies everything.
 - **Git component**: topic `git:check_write` answers on `git:status_update` with
   `status: "write_checked"` and `can_push` after a dry-run push that changes neither the remote nor the
   working tree; `git:commit_push` takes optional `author_name`/`author_email` (the committer stays the

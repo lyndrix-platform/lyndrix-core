@@ -852,6 +852,18 @@ async code. Authorise with permissions (`identity.allows(...)`); use group names
 membership itself is the question, for example to pick the shared account assigned to one of the
 caller's groups.
 
+### Permission check for a user without a request (core API ≥ 1.15)
+
+Inside a route, authorise with the request's identity (`identity.allows(...)`). Where a plugin acts
+for a user *without* their request — a ticket-authenticated stream that must re-check rights while it
+is open, a background job started by a user — use `core.api.user_permission_checker(username)`. It
+returns a function `permission -> bool` that judges like the core judges an unscoped browser session of
+that user at that moment: effective permissions, the per-plugin `api:read`/`api:write` fallback and
+the `superadmin` flag. An unknown user or an unreadable database denies everything. It is a blocking
+database read (`asyncio.to_thread`), and it is a snapshot: fetch a new one for every re-check instead
+of keeping it. It never reflects the scopes of an API key — a scoped key must not be widened to its
+owner's rights this way.
+
 ## Authentication extensions
 
 Plugins can register custom authentication providers at runtime through the event bus.
