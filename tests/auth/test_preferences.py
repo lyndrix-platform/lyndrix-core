@@ -171,3 +171,13 @@ def test_other_bootstrap_ddl_goes_through_the_guarded_helper(db, monkeypatch):
     from core.components.plugins.logic.models import PluginVersionHistory
     with sessionmaker(bind=db)() as s:
         assert s.query(PluginVersionHistory).count() == 2
+
+
+def test_home_route_preference_round_trip(db):
+    """The shell stores its per-user start page as ``home.route``; the service takes any namespaced key."""
+    svc = PreferencesService()
+    svc.merge("alice", {"language": "de"})
+    assert svc.merge("alice", {"home": {"route": "/apps/lyndrix-plugin-itsm/itsm"}}) == {
+        "language": "de", "home": {"route": "/apps/lyndrix-plugin-itsm/itsm"}}
+    assert svc.get("alice")["home"]["route"] == "/apps/lyndrix-plugin-itsm/itsm"
+    assert svc.delete_path("alice", "home.route") == {"language": "de"}   # emptied parent is pruned

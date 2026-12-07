@@ -28,6 +28,10 @@ The Settings route layer does not currently act as a major direct event publishe
 
 The System tab of the Settings UI edits a curated set of fields (`EDITABLE_SETTINGS` in `app/config.py`), grouped into **Application**, **Localization**, **Theming**, and **Plugins** categories. Values saved here are persisted to Vault (`lyndrix/core/settings`) and re-applied on boot via `Settings.hydrate_from_vault()` — **unless** the matching environment variable is set, in which case the env var always wins. This is what lets UI-saved settings survive a restart while keeping env vars authoritative.
 
+### Home route
+
+`HOME_ROUTE` (Application category, default `/dashboard`) is the in-app path of the start page; set it to a plugin page such as `/apps/<plugin>/<route>` to replace the built-in dashboard. It must start with a single `/`, may not start with `//`, contain a scheme, whitespace, backslashes or a `..` segment, and is limited to 200 characters. A save with an invalid value is rejected like any other invalid setting; an invalid value from the environment or Vault falls back to `/dashboard`. Every authenticated caller reads the validated value as `home_route` in `GET /api/me/access`; the shell resolves a per-user override itself from `GET /api/me/preferences` (key `home.route`, e.g. `{"home": {"route": "/apps/<plugin>/<route>"}}`); the preference store is generic, so the server neither validates nor interprets that value and the shell must apply the same path rules before navigating.
+
 ## Theming
 
 Lyndrix Core ships a dynamic theme engine (`app/core/theming/`, exported through `core.api`). Themes are data, not code.

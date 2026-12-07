@@ -87,6 +87,42 @@ def get_effective_permissions(username: str) -> FrozenSet[str]:
     return result
 
 
+def get_group_names(username: str) -> tuple[str, ...]:
+    """Names of the groups ``username`` is a member of, sorted.
+
+    For decisions that depend on membership itself rather than on a permission
+    (e.g. "which shared account is assigned to one of my groups"). A plain
+    database read, not cached: call it through ``asyncio.to_thread`` on the
+    event loop. An unknown user or a database error yields ``()`` — like the
+    permission lookup, it never raises.
+    """
+    try:
+        with db_instance.SessionLocal() as s:
+            user = s.query(User).filter(User.username == username).first()
+            return tuple(sorted(set(user.groups or []))) if user is not None else ()
+    except Exception as exc:
+        log.warning(f"ACCESS: failed to read the groups of '{username}': {exc}")
+        return ()
+
+
+def get_system_flags(username: str) -> Optional[tuple[str, ...]]:
+    """The system flags (``superadmin``, ``bot``) on ``username``'s account.
+
+    ``None`` for an unknown user or when the database cannot be read, so a
+    caller can tell "no account" from "an account without flags" and deny.
+    A plain database read, not cached; never raises.
+    """
+    try:
+        with db_instance.SessionLocal() as s:
+            user = s.query(User).filter(User.username == username).first()
+            if user is None:
+                return None
+            return tuple(sorted(r for r in (user.roles or []) if r in SYSTEM_FLAGS))
+    except Exception as exc:
+        log.warning(f"ACCESS: failed to read the flags of '{username}': {exc}")
+        return None
+
+
 def has_permission(effective: Iterable[str], required: str) -> bool:
     """True when ``required`` is satisfied by the ``effective`` permission set.
 

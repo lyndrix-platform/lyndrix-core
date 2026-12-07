@@ -4,7 +4,8 @@
     "settings": "Settings",
     "users": "Users",
     "plugins": "Plugin Management",
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "start_page": "Start page"
   },
   "sidebar": {
     "section_apps": "Apps",
@@ -209,7 +210,15 @@
     "key_default_label": "Manually created",
     "create_key": "Create",
     "mutes_title": "Muted notifications",
-    "mutes_hint": "Hide selected notification categories from your feed. This is a personal display preference."
+    "mutes_hint": "Hide selected notification categories from your feed. This is a personal display preference.",
+    "start_page_title": "Start page",
+    "start_page_label": "Open after sign-in",
+    "start_page_hint": "Applies to your account only. The dashboard stays reachable from the sidebar.",
+    "start_page_system": "System default: {{target}}",
+    "start_page_dashboard": "Dashboard (built-in)",
+    "start_page_group_plugins": "Plugin pages",
+    "start_page_saved": "Start page saved.",
+    "start_page_unavailable": "{{route}} (unavailable)"
   },
   "info_section": {
     "versions_title": "Versions",
@@ -434,7 +443,49 @@
     "update_all_confirm_title": "Update all plugins?",
     "update_all_confirm_body": "Every plugin below is upgraded to its newest release, one after another, on every instance of the cluster. Progress appears in the operations panel.",
     "update_all_confirm_btn": "Update all",
-    "update_all_started": "{{count}} upgrade(s) started"
+    "update_all_started": "{{count}} upgrade(s) started",
+    "search_label": "Search plugins",
+    "search_placeholder": "Name, ID, description or tag",
+    "kind_filter_label": "Type",
+    "kind_all": "All",
+    "tags_label": "Tags",
+    "tag_filter_by": "Filter by tag “{{tag}}”",
+    "tag_filter_active": "Tag: {{tag}}",
+    "tag_filter_remove": "Remove tag filter “{{tag}}”",
+    "filter_clear": "Clear filters",
+    "filter_none_title": "No plugins found",
+    "filter_none_hint": "No plugin matches the search and filters.",
+    "kinds": {
+      "app": {
+        "label": "App",
+        "description": "A standalone application with its own pages."
+      },
+      "connector": {
+        "label": "Connector",
+        "description": "Connects an external service or system."
+      },
+      "card": {
+        "label": "Card",
+        "description": "A card for the dashboard."
+      },
+      "dashboard": {
+        "label": "Dashboard template",
+        "description": "A template for a dashboard page."
+      },
+      "notifier": {
+        "label": "Notifier",
+        "description": "Delivers notifications through a channel."
+      },
+      "service": {
+        "label": "Service",
+        "description": "A background service, usually without its own pages."
+      },
+      "theme": {
+        "label": "Theme",
+        "description": "Colours and look of the interface."
+      }
+    },
+    "filter_result": "{{shown}} of {{total}} shown"
   },
   "dashboard": {
     "greeting_morning": "Good morning",

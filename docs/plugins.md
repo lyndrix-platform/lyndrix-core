@@ -86,7 +86,7 @@ from core.api import __api_version__, ModuleManifest
 
 Current stable API version:
 
-- `__api_version__ = "1.14.0"`
+- `__api_version__ = "1.15.0"`
 
 The goal is to give plugin authors a stable surface even when the internal core structure evolves.
 
@@ -144,7 +144,17 @@ class MyRecord(Base):
 | `repo_url` | recommended | Source repository URL — used for update checks and marketplace metadata — must point to the canonical `lyndrix-platform` org URL |
 | `notification_endpoints` | as needed | List of `NotificationEndpoint`s the plugin can route through the central [Notification Router](core-components/notification-router.md) |
 | `panels` | optional | Floating, per-user pinnable shell windows rendered from the plugin's React bundle — `[{id, label, icon, description?, default_size?, permission?}]` (see *Panels*, API 1.11) |
+| `kind` | optional | What the plugin is for: `app` (default), `connector`, `card`, `dashboard`, `notifier`, `service` or `theme`. Lower-cased and stripped; an unknown or malformed value is normalised to `app` instead of failing the manifest. Part of `PluginOut` (`GET /api/plugins`), so the plugin manager can filter by it (core 1.13) |
+| `tags` | optional | Up to 12 filter keywords, each `[a-z0-9][a-z0-9-]{0,39}`; lower-cased, stripped, de-duplicated (order kept), invalid ones dropped. Part of `PluginOut` |
 | `ai_instructions` | optional | Markdown the plugin hands to the AI assistant about itself (purpose, API paths, vocabulary, cautions; max 20 kB). Never served to shells — read through `core.api.module_registry` (API 1.11) |
+
+**Kind and tags in the marketplace.** `GET /api/plugins/marketplace` entries carry `kind` and `tags`,
+derived from the repository's GitHub topics: a topic `lyndrix-kind-<kind>` with an allowed kind sets
+`kind` (the first one wins; none means `app`); every other topic becomes a tag (cleaned like manifest
+tags). `lyndrix-kind-*` topics are never tags. The raw `topics` list stays as it was (the collection's
+`plugins.json` already carries each repository's `topics`). Custom repositories report `kind: "app"`
+and `tags: []`. For a plugin that is installed, the entry shows the `kind` and `tags` of the installed
+manifest instead of the topics; the manifest is the source of truth once the code is on disk.
 
 ### Settings actions (API 1.6)
 
@@ -775,6 +785,84 @@ may be partial, then the first `incident_defaults` mapping that defines the kind
 Shell/NiceGUI expose the state colour as `--lx-state-maintenance` (badge `lx-badge--maintenance`,
 rail `lx-status-rail--maintenance`, falls back to the paused colour on older servers). Tests:
 `tests/maintenance/` (pure stdlib — they also run on a bare host).
+
+## Runtime permissions and roles (core API ≥ 1.15)
+
+Permissions and roles that are *data* — one view permission per dashboard an admin defines in a
+file, say — cannot live in the manifest. The plugin registers them at runtime (core 1.13.0):
+
+```python
+from core.api import ManifestPermission, ManifestRole   # dicts work as well
+
+def apply_definitions(ctx, doc: dict) -> None:
+    ctx.register_permissions([
+        {"id": "dash.ops.view", "label": "Ops dashboard: view", "icon": "dashboard"},
+        {"id": "dash.ops.edit", "label": "Ops dashboard: edit"},
+    ])
+    ctx.register_roles([
+        {"id": "ops", "label": "Ops",
+         "permissions": ["dash.ops.view", "plugin:lyndrix.plugin.example:dash.ops.edit"],
+         "auto_map_groups": ["INT_USER"]},          # optional, applied once
+    ])
+```
+
+- Ids are namespaced like manifest entries: `plugin:<plugin id>:<id>` and `role:<plugin id>:<id>`.
+  A local id is a slug `[a-z0-9][a-z0-9_.-]{0,63}` — lowercase, **no `:`** — so it can never
+  collide with the generated `api:read`, `api:write` or `route:<path>` ids. Labels are single-line
+  (≤ 100 chars), descriptions ≤ 500 chars, at most 200 permissions and 50 roles per plugin, 200
+  permissions and 10 `auto_map_groups` per role. Input is validated, not normalised: other casing
+  or surrounding whitespace is an error.
+- **Namespace rule:** a runtime role may only contain the plugin's own permissions, written as
+  `<id>` or `plugin:<plugin id>:<id>`. `admin:*`, `api:*`, `feature:*`, `route:*`, `role:*`, the
+  umbrella `plugin:<plugin id>`, the generated `plugin:<plugin id>:api:*`/`:route:*` scopes and
+  other plugins' permissions are rejected. (Manifest roles are unchanged and may still reference
+  qualified ids — they are code the operator installed, not runtime data.)
+- Each call **replaces** the plugin's previous runtime set (`[]` clears it) and is **atomic**: one
+  invalid entry raises `ValueError` and nothing changes — keep the last good set and report the
+  error to the admin.
+- A manifest entry (`custom_permissions`, `roles`) with the same id **wins**; the runtime one is
+  ignored (with a warning in the log).
+- Runtime entries appear in `GET /api/permissions/catalog` and `GET /api/permissions/roles`, and
+  the group editor, `POST /api/permissions/groups/{id}/roles/{role}` and
+  `POST /api/permissions/users/{user}/roles/{role}` accept them without `allow_unknown`.
+- The access cache is invalidated on every change. There is no dedicated SSE topic for permission
+  changes; shells refetch `/api/me/access` as they do after any other permission edit.
+- `auto_map_groups` seeds the role into each named group **once** per (role, group), guarded by
+  the `role_grant_ledger` like a manifest role — an admin who removes it is never overridden, also
+  not after the plugin re-registers. The database work runs off the event loop; when the database
+  is not ready yet, the next role sync (`system:boot_complete`, `plugin:state_changed`) applies it.
+- A user holding only the umbrella `plugin:<plugin id>` (every default group gets it) does **not**
+  hold `plugin:<plugin id>:dash.ops.view`; neither do global `api:read`/`api:write`. Grant the
+  permission or a role that contains it. (The catalog's `implies` map lists every
+  `plugin:<id>:*` under the umbrella for display; `has_permission` does not evaluate it.)
+- **Cleanup:** disable, reload, uninstall and `dispose()` drop the plugin's runtime set. Group and
+  user assignments of a role id stay in the database and simply expand to nothing until the role
+  is registered again.
+- **Cluster:** runtime entries are per instance — not persisted, not replicated by the core. Call
+  `register_*` in `setup(ctx)` on every instance and re-register when a peer announces a change
+  (`ctx.emit(..., cluster=True)`). Until an instance has registered, role-derived permissions are
+  absent there (fail closed).
+- Guard with `getattr(ctx, "register_permissions", None)` to stay loadable on older cores.
+
+### Group membership (core API ≥ 1.15)
+
+`core.api.user_group_names(username)` returns the sorted names of the groups a user is a member of
+(`()` for an unknown user). It is a blocking database read: call it with `asyncio.to_thread` from
+async code. Authorise with permissions (`identity.allows(...)`); use group names only where the
+membership itself is the question, for example to pick the shared account assigned to one of the
+caller's groups.
+
+### Permission check for a user without a request (core API ≥ 1.15)
+
+Inside a route, authorise with the request's identity (`identity.allows(...)`). Where a plugin acts
+for a user *without* their request — a ticket-authenticated stream that must re-check rights while it
+is open, a background job started by a user — use `core.api.user_permission_checker(username)`. It
+returns a function `permission -> bool` that judges like the core judges an unscoped browser session of
+that user at that moment: effective permissions, the per-plugin `api:read`/`api:write` fallback and
+the `superadmin` flag. An unknown user or an unreadable database denies everything. It is a blocking
+database read (`asyncio.to_thread`), and it is a snapshot: fetch a new one for every re-check instead
+of keeping it. It never reflects the scopes of an API key — a scoped key must not be widened to its
+owner's rights this way.
 
 ## Authentication extensions
 

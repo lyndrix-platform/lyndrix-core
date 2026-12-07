@@ -15,6 +15,11 @@ Auto-mapping a role onto its declared default groups still happens AT MOST
 ONCE per (role, group) pair, recorded in the ``RoleGrantLedger`` table, so an
 admin who later removes the role from a group is never silently re-added on
 reboot or plugin re-activation.
+
+Plugins can also register roles at runtime (``ctx.register_roles``, API 1.15).
+Those live in a separate per-plugin store, are validated by
+``runtime_definitions`` (own namespace only), lose against a manifest role
+with the same id and disappear when the plugin's context is disposed.
 """
 from __future__ import annotations
 
@@ -22,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
 from core.logger import get_logger
+from .runtime_store import RuntimeStore
 
 log = get_logger("Core:RoleRegistry")
 
@@ -37,7 +43,10 @@ class RoleDef:
 
 
 def _qualify(plugin_id: str, perm: str) -> str:
-    """Namespace a local suffix; pass fully-qualified ids through verbatim."""
+    """Namespace a local suffix; pass fully-qualified ids through verbatim.
+
+    Manifest roles only — runtime roles (``ctx.register_roles``) are qualified
+    by ``runtime_definitions`` and restricted to the plugin's own namespace."""
     if perm.startswith(("api:", "feature:", "route:", "plugin:")):
         return perm
     return f"plugin:{plugin_id}:{perm}"
@@ -46,15 +55,32 @@ def _qualify(plugin_id: str, perm: str) -> str:
 class RoleRegistry:
     def __init__(self) -> None:
         self._roles: Dict[str, RoleDef] = {}
+        # Plugin-registered at runtime (ctx.register_roles, API 1.15). Kept
+        # apart from _roles so scans/sync never touch them and removal is exact.
+        self._runtime: RuntimeStore[RoleDef] = RuntimeStore()
 
     def register(self, rdef: RoleDef) -> None:
         self._roles[rdef.id] = rdef
 
+    def set_runtime(self, plugin_id: str, defs: Dict[str, RoleDef], owner: object) -> bool:
+        """Replace ``plugin_id``'s runtime roles with ``defs`` (already
+        validated by ``runtime_definitions.build_roles``). Returns True when
+        the set changed."""
+        for rid in sorted(set(defs) & set(self._roles)):
+            log.warning(f"ROLES: runtime role '{rid}' is shadowed by the manifest role.")
+        return self._runtime.replace(plugin_id, defs, owner)
+
+    def clear_runtime(self, plugin_id: str, owner: Optional[object] = None) -> bool:
+        """Drop ``plugin_id``'s runtime roles (only ``owner``'s, when given)."""
+        return self._runtime.clear(plugin_id, owner)
+
     def get(self, role_id: str) -> Optional[RoleDef]:
-        return self._roles.get(role_id)
+        # A manifest role wins over a runtime role with the same id.
+        return self._roles.get(role_id) or self._runtime.get(role_id)
 
     def get_all(self) -> List[RoleDef]:
-        return sorted(self._roles.values(), key=lambda r: r.id)
+        merged = {**self._runtime.all(), **self._roles}
+        return sorted(merged.values(), key=lambda r: r.id)
 
     def expand_roles(self, role_ids: Iterable[str]) -> set[str]:
         """Union of the permission lists of the given registered role ids.
@@ -65,7 +91,7 @@ class RoleRegistry:
         """
         result: set[str] = set()
         for rid in role_ids or []:
-            role = self._roles.get(rid)
+            role = self.get(rid)
             if role is None:
                 log.debug(f"ROLES: expand_roles() — unknown role id '{rid}', skipping.")
                 continue

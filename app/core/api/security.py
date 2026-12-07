@@ -43,7 +43,7 @@ import hmac
 import os
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from fastapi import HTTPException, Request, status
 
@@ -248,6 +248,33 @@ def _resolve_effective(username: str) -> Optional[frozenset]:
     except Exception as exc:  # pragma: no cover - defensive
         log.warning(f"API effective-permission precompute failed for '{username}': {exc}")
         return None
+
+
+def permission_checker_for(username: str) -> Callable[[str], bool]:
+    """``permission -> bool`` for an UNSCOPED credential of ``username``, as
+    the core judges it right now (same rules as ``ApiIdentity.allows`` on a
+    browser session: effective permissions, per-plugin fallback, the
+    ``superadmin`` flag).
+
+    For code that acts for a user without that user's request at hand — e.g.
+    re-checking a long-lived stream. An unknown user, or a database that
+    cannot be read, yields a checker that denies everything. Blocking
+    (database): call through ``asyncio.to_thread`` from async code.
+    """
+    from core.components.auth.logic import access_service
+
+    flags = access_service.get_system_flags(username)
+    if flags is None:
+        return lambda _permission: False
+    identity = ApiIdentity(
+        method="session",
+        username=username,
+        roles=list(flags),
+        # Resolved here: a failed lookup yields the empty set (deny), never a
+        # lazy retry on the event loop later.
+        permissions=access_service.get_effective_permissions(username),
+    )
+    return identity.allows
 
 
 def _extract_bearer(request: Request) -> Optional[str]:

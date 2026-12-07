@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 from core.logger import get_logger
+from .runtime_store import RuntimeStore
 
 log = get_logger("Core:PermissionRegistry")
 
@@ -81,6 +82,9 @@ class PermissionRegistry:
         self._perms: Dict[str, PermissionDef] = {}
         for p in _BUILTIN:
             self._perms[p.id] = p
+        # Plugin-registered at runtime (ctx.register_permissions, API 1.15).
+        # Kept apart from _perms so scans never touch them and removal is exact.
+        self._runtime: RuntimeStore[PermissionDef] = RuntimeStore()
 
     # ------------------------------------------------------------------
     # Registration
@@ -89,16 +93,32 @@ class PermissionRegistry:
     def register(self, pdef: PermissionDef) -> None:
         self._perms[pdef.id] = pdef
 
+    def set_runtime(self, plugin_id: str, defs: Dict[str, PermissionDef], owner: object) -> bool:
+        """Replace ``plugin_id``'s runtime permissions with ``defs`` (already
+        validated by ``runtime_definitions.build_permissions``). Returns True
+        when the set changed."""
+        for pid in sorted(set(defs) & set(self._perms)):
+            log.warning(f"PERMS: runtime permission '{pid}' is shadowed by the manifest entry.")
+        return self._runtime.replace(plugin_id, defs, owner)
+
+    def clear_runtime(self, plugin_id: str, owner: Optional[object] = None) -> bool:
+        """Drop ``plugin_id``'s runtime permissions (only ``owner``'s, when given)."""
+        return self._runtime.clear(plugin_id, owner)
+
     # ------------------------------------------------------------------
     # Lookup
     # ------------------------------------------------------------------
 
     def get(self, perm_id: str) -> Optional[PermissionDef]:
-        return self._perms.get(perm_id)
+        # Builtin/manifest entries win over a runtime entry with the same id.
+        return self._perms.get(perm_id) or self._runtime.get(perm_id)
+
+    def _merged(self) -> Dict[str, PermissionDef]:
+        return {**self._runtime.all(), **self._perms}
 
     def get_all(self) -> List[PermissionDef]:
         return sorted(
-            self._perms.values(),
+            self._merged().values(),
             key=lambda p: (_CATEGORY_ORDER.index(p.category) if p.category in _CATEGORY_ORDER else 99, p.id),
         )
 
@@ -106,7 +126,7 @@ class PermissionRegistry:
         return [p for p in self.get_all() if p.category == category]
 
     def categories(self) -> List[str]:
-        present = {p.category for p in self._perms.values()}
+        present = {p.category for p in self._merged().values()}
         return [c for c in _CATEGORY_ORDER if c in present]
 
     def category_label(self, category: str) -> str:

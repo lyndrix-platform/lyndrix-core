@@ -663,7 +663,18 @@ def my_access(identity: ApiIdentity = Depends(require_api_auth)):
         "is_superadmin": is_superadmin,
         "permissions": sorted(effective),
         "plugins": plugins,
+        # Validated server-wide start page; the shell resolves any per-user override.
+        "home_route": _home_route(),
     }
+
+
+def _home_route() -> str:
+    from config import DEFAULT_HOME_ROUTE, settings, validate_home_route
+
+    try:
+        return validate_home_route(settings.HOME_ROUTE)
+    except ValueError:
+        return DEFAULT_HOME_ROUTE
 
 
 # ==========================================

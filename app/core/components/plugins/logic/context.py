@@ -641,6 +641,18 @@ class ModuleContext:
             except Exception:
                 self.log.debug("DISPOSE: theme override cleanup failed", exc_info=True)
             self._has_theme_overrides = False
+        # Runtime permissions/roles — only the sets THIS context registered, so
+        # disposing an old context after a reload keeps the new one's.
+        try:
+            from core.components.auth.logic.permission_registry import permission_registry
+            from core.components.auth.logic.role_registry import role_registry
+
+            removed_perms = permission_registry.clear_runtime(self.manifest.id, owner=self)
+            removed_roles = role_registry.clear_runtime(self.manifest.id, owner=self)
+            if removed_perms or removed_roles:
+                self._access_changed()
+        except Exception:
+            self.log.debug("DISPOSE: runtime permission cleanup failed", exc_info=True)
 
     def notify(
         self,
@@ -731,6 +743,91 @@ class ModuleContext:
     def clear_nav_entries(self) -> None:
         """Remove every sidebar entry this plugin registered."""
         nav_registry.clear(self.manifest.id)
+
+    # --- RUNTIME PERMISSIONS AND ROLES (core API >= 1.15) ---
+
+    def register_permissions(self, permissions: list) -> int:
+        """Register permissions defined at runtime (API ≥ 1.15), e.g. from a
+        file an admin edits.
+
+        Entries are ``ManifestPermission`` objects or dicts ``{id, label,
+        description?, icon?}``; ``id`` is a local slug
+        (``[a-z0-9][a-z0-9_.-]{0,63}``, no ``:``) and becomes
+        ``plugin:<plugin id>:<id>``. The call **replaces** this plugin's
+        previous runtime set (``[]`` clears it) and is atomic: one invalid
+        entry raises ``ValueError`` and nothing changes. A manifest
+        ``custom_permissions`` entry with the same id wins. Not persisted and
+        not replicated — register on every instance (in ``setup``); the set
+        is dropped when the plugin is disabled, reloaded or unloaded.
+        Returns the number of registered permissions.
+        """
+        from core.components.auth.logic.permission_registry import permission_registry
+        from core.components.auth.logic.runtime_definitions import build_permissions
+
+        defs = build_permissions(self.manifest.id, permissions)
+        if permission_registry.set_runtime(self.manifest.id, defs, owner=self):
+            self.log.info(f"PERMS: {len(defs)} runtime permission(s) registered.")
+            self._access_changed()
+        return len(defs)
+
+    def register_roles(self, roles: list) -> int:
+        """Register roles defined at runtime (API ≥ 1.15).
+
+        Entries are ``ManifestRole`` objects or dicts ``{id, label,
+        permissions, auto_map_groups?, description?}``; ``id`` follows the
+        same slug rule and becomes ``role:<plugin id>:<id>``. ``permissions``
+        may ONLY name this plugin's own permissions — ``<local id>`` or
+        ``plugin:<plugin id>:<local id>``; anything else (``admin:*``,
+        ``api:*``, ``feature:*``, ``route:*``, ``role:*``, other plugins, the
+        umbrella ``plugin:<plugin id>``) raises ``ValueError``. Replace/atomic
+        semantics, manifest precedence and cleanup as in
+        :meth:`register_permissions`.
+
+        ``auto_map_groups`` seeds the role into the named groups ONCE per
+        (role, group) through the ``RoleGrantLedger`` — an admin who removes
+        it later is never overridden. That DB work runs off the event loop
+        and is retried by the next role sync when the DB is not ready.
+        Returns the number of registered roles.
+        """
+        from core.components.auth.logic.role_registry import role_registry
+        from core.components.auth.logic.runtime_definitions import build_roles
+
+        defs = build_roles(self.manifest.id, roles)
+        if role_registry.set_runtime(self.manifest.id, defs, owner=self):
+            self.log.info(f"ROLES: {len(defs)} runtime role(s) registered.")
+            self._access_changed()
+            if any(r.auto_map_groups for r in defs.values()):
+                self._schedule_role_auto_mapping()
+        return len(defs)
+
+    @staticmethod
+    def _access_changed() -> None:
+        """Role-derived permissions changed: drop the cached effective sets."""
+        from core.components.auth.logic import access_service
+
+        access_service.invalidate_cache()
+
+    def _schedule_role_auto_mapping(self) -> None:
+        """Apply ledger-guarded auto-mappings without blocking the event loop.
+        Never raises: without a DB the next ``role_registry.sync()``
+        (boot_complete / plugin:state_changed) applies them."""
+        try:
+            from core.components.auth.logic.role_registry import role_registry
+            from core.components.database.logic.db_service import db_instance
+
+            if getattr(db_instance, "SessionLocal", None) is None:
+                return
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                # Called off the loop (asyncio.to_thread or plain sync code):
+                # this thread may block. apply_auto_mappings never raises.
+                role_registry.apply_auto_mappings()
+                return
+            self.create_task(asyncio.to_thread(role_registry.apply_auto_mappings),
+                             name=f"module:{self.manifest.id}:role_auto_map")
+        except Exception:
+            self.log.warning("ROLES: scheduling the role auto-mapping failed", exc_info=True)
 
     # --- HTTP ROUTE REGISTRATION ---
 

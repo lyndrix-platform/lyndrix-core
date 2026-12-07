@@ -9,6 +9,7 @@
     "THEME_ENGINE_ENABLED": "Theme engine enabled",
     "THEME_DB_OVERRIDES_ENABLED": "Theme DB overrides enabled",
     "DEFAULT_THEME_ID": "Default theme",
+    "HOME_ROUTE": "Home route",
     "LYNDRIX_PLUGINS_DESIRED": "Desired plugins",
     "LYNDRIX_PLUGINS_AUTO_UPDATE": "Auto-update plugins on restart",
     "LYNDRIX_PLUGIN_COLLECTION_URL": "Plugin collection URL"
@@ -23,6 +24,7 @@
     "THEME_ENGINE_ENABLED": "Enable the dynamic theme engine.",
     "THEME_DB_OVERRIDES_ENABLED": "Allow theme overrides stored in the database to take effect.",
     "DEFAULT_THEME_ID": "Identifier of the theme applied by default.",
+    "HOME_ROUTE": "In-app path of the start page, e.g. /dashboard or a plugin page (/apps/<plugin>/<route>). Users can override it in their preferences.",
     "LYNDRIX_PLUGINS_DESIRED": "Comma-separated plugin specs reconciled on boot: https://github.com/org/repo[@version].",
     "LYNDRIX_PLUGINS_AUTO_UPDATE": "Automatically update installed plugins to the latest version on restart.",
     "LYNDRIX_PLUGIN_COLLECTION_URL": "Git URL of the plugin collection/registry used by the marketplace."

@@ -49,7 +49,8 @@ This catalog summarizes the event topics currently used in Lyndrix Core.
 |---|---|---|---|
 | `git:sync` | Plugin service and integrations | Git service | Clone or pull a repository |
 | `git:commit_push` | Plugins or UI integrations | Git service | Stage, commit, and push repo changes |
-| `git:status_update` | Git service | Plugin service | Reports sync or commit result state |
+| `git:check_write` | Plugins | Git service | Dry-run push probe: can the configured credentials push? (core 1.13.0 / API 1.15.0) |
+| `git:status_update` | Git service | Plugin service, requesting plugins | Reports sync, commit or write-check result state |
 
 ## Notifications
 

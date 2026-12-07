@@ -15,6 +15,35 @@ _PANEL_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,40}$")
 _AI_INSTRUCTIONS_MAX_CHARS = 20_000
 _AI_ROUTE_RE = re.compile(r"^/[A-Za-z0-9_\-./]{1,120}$")
 
+# Plugin kinds (additive). An unknown kind degrades to "app" instead of
+# failing the manifest, mirroring how an older core drops unknown manifest fields.
+PLUGIN_KINDS = ("app", "connector", "card", "dashboard", "notifier", "service", "theme")
+DEFAULT_PLUGIN_KIND = "app"
+_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+MAX_PLUGIN_TAGS = 12
+
+
+def normalize_kind(value: Any) -> str:
+    """Lower-case/strip ``value``; anything not in ``PLUGIN_KINDS`` becomes ``"app"``."""
+    kind = value.strip().lower() if isinstance(value, str) else ""
+    return kind if kind in PLUGIN_KINDS else DEFAULT_PLUGIN_KIND
+
+
+def normalize_tags(value: Any) -> List[str]:
+    """Clean a tag list: lower-case, strip, de-duplicate (order kept), drop invalid, cap at 12."""
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    out: List[str] = []
+    for raw in value:
+        if not isinstance(raw, str):
+            continue
+        tag = raw.strip().lower()
+        if _TAG_RE.match(tag) and tag not in out:
+            out.append(tag)
+            if len(out) >= MAX_PLUGIN_TAGS:
+                break
+    return out
+
 # ==========================================
 # 1. PYDANTIC MODELS (In-Memory Validation)
 # ==========================================
@@ -159,6 +188,13 @@ class ModuleManifest(BaseModel):
     author: str = Field(default="Unknown")
     icon: str = Field(default="extension")
 
+    # --- Kind and tags (additive) ---
+    # ``kind`` says what the plugin is for, so the plugin manager and the
+    # marketplace can filter by it; ``tags`` are free-form filter keywords.
+    # Both are normalised, never rejected (see ``normalize_kind``/``normalize_tags``).
+    kind: str = Field(default=DEFAULT_PLUGIN_KIND, description="app | connector | card | dashboard | notifier | service | theme")
+    tags: List[str] = Field(default_factory=list, description="Up to 12 lower-case keywords ([a-z0-9][a-z0-9-]{0,39})")
+
     # Defines whether it belongs to the system or the user
     type: str = Field(default="PLUGIN", description="'CORE' or 'PLUGIN'")
     # Only modules with a route will appear in the sidebar
@@ -231,6 +267,16 @@ class ModuleManifest(BaseModel):
         default=None,
         description="Path below /api/plugins/<id> that serves the full AI guide, e.g. '/ai/instructions'",
     )
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _validate_kind(cls, value: Any) -> str:
+        return normalize_kind(value)
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _validate_tags(cls, value: Any) -> List[str]:
+        return normalize_tags(value)
 
     @field_validator("placement")
     @classmethod

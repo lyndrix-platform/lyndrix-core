@@ -632,6 +632,57 @@ class PluginService:
         tags = [t for t in (version_tags or []) if t and t != "latest"]
         return ["latest"] + tags
 
+    @staticmethod
+    def _kind_and_tags_from_topics(topics) -> tuple:
+        """Derive ``(kind, tags)`` from GitHub topics.
+
+        ``lyndrix-kind-<kind>`` with an allowed kind sets the kind (first one
+        wins, none -> ``"app"``). Every other topic is a tag; ``lyndrix-kind-*``
+        topics never are (even an unknown kind).
+        """
+        from core.components.plugins.logic.models import PLUGIN_KINDS, normalize_tags
+
+        prefix = "lyndrix-kind-"
+        kind = None
+        rest = []
+        for topic in topics if isinstance(topics, (list, tuple)) else []:
+            if not isinstance(topic, str):
+                continue
+            t = topic.strip().lower()
+            if t.startswith(prefix):
+                candidate = t[len(prefix):]
+                if kind is None and candidate in PLUGIN_KINDS:
+                    kind = candidate
+            else:
+                rest.append(t)
+        return kind or "app", normalize_tags(rest)
+
+    def apply_installed_kind_and_tags(self, entries: list, installed: list) -> list:
+        """Let the manifest of an installed plugin win over the GitHub topics.
+
+        ``installed`` is a list of ``(manifest, folder_name)`` pairs. A marketplace
+        entry matches when the manifest's ``repo_url`` is the entry's URL or the
+        plugin folder name is one of the entry's repo aliases. Matching entries get
+        the manifest's ``kind``/``tags`` (``topics`` stays untouched); the entry
+        dicts are copied, never mutated, so the marketplace cache stays topic-based.
+        """
+        by_url: dict = {}
+        by_alias: dict = {}
+        for manifest, folder in installed:
+            if getattr(manifest, "repo_url", None):
+                by_url[self._norm_url_key(manifest.repo_url)] = manifest
+            by_alias[self._normalize_repo_name(folder)] = manifest
+
+        out = []
+        for entry in entries:
+            manifest = by_url.get(self._norm_url_key(entry.get("url", "")))
+            if manifest is None:
+                manifest = next((by_alias[a] for a in entry.get("repo_aliases", []) if a in by_alias), None)
+            if manifest is not None:
+                entry = {**entry, "kind": manifest.kind, "tags": list(manifest.tags)}
+            out.append(entry)
+        return out
+
     def _collection_entry_to_marketplace(self, entry: dict) -> dict:
         """Convert a plugins.json entry from lyndrix-plugin-collection to marketplace format."""
         html_url = entry.get("html_url", "")
@@ -639,6 +690,7 @@ class PluginService:
         full_name = entry.get("full_name", "")
         author = full_name.split("/")[0] if "/" in full_name else "Unknown"
         repo_safe = self._normalize_repo_name(name)
+        kind, tags = self._kind_and_tags_from_topics(entry.get("topics"))
         return {
             "name": name.replace("-", " ").title(),
             # Left empty when the collection has none; the UI falls back to the
@@ -655,6 +707,8 @@ class PluginService:
             # without a GitHub call; the refresh button fetches newer ones.
             "versions": self._versions_with_latest(entry.get("version_tags")),
             "topics": entry.get("topics", []),
+            "kind": kind,
+            "tags": tags,
             "archived": entry.get("archived", False),
             "metadata_source": "collection",
         }
@@ -687,6 +741,8 @@ class PluginService:
             "repo_aliases": sorted(self._repo_aliases(repo_name)),
             "versions": ["latest"],  # fetched live via the refresh button
             "topics": [],
+            "kind": "app",
+            "tags": [],
             "archived": False,
             "metadata_source": "custom",
             "custom_id": row.id,

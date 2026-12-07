@@ -170,3 +170,16 @@ def test_header_authenticated_stream_of_a_scoped_key_is_public_only():
     assert events_api._may_join_authenticated_stream(reader) is True
     assert events_api._may_join_authenticated_stream(session_identity) is True
     assert events_api._may_join_authenticated_stream(None) is False
+
+
+def test_me_access_carries_the_validated_home_route(client, mint_key, bearer, monkeypatch):
+    import config
+
+    headers = bearer(mint_key("viewer"))
+    assert client.get("/api/me/access", headers=headers).json()["home_route"] == "/dashboard"
+
+    monkeypatch.setattr(config.settings, "HOME_ROUTE", "/apps/x/home")
+    assert client.get("/api/me/access", headers=headers).json()["home_route"] == "/apps/x/home"
+
+    monkeypatch.setattr(config.settings, "HOME_ROUTE", "//evil.invalid")   # never served unvalidated
+    assert client.get("/api/me/access", headers=headers).json()["home_route"] == "/dashboard"

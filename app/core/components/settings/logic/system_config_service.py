@@ -91,6 +91,14 @@ class SystemConfigService:
             )
 
         settings_updates = {k: v for k, v in updates.items() if k in editable_fields}
+        # Fields with their own ``check`` (e.g. HOME_ROUTE) fall back to a default
+        # when the model loads a bad value, so a bad *write* is rejected here.
+        for spec in EDITABLE_SETTINGS:
+            if spec.check and spec.field in settings_updates:
+                try:
+                    spec.validated(settings_updates[spec.field])
+                except (ValueError, TypeError) as exc:
+                    raise ValueError(f"{spec.field}: {exc}") from exc
 
         validated: Optional[Settings] = None
         if settings_updates:
