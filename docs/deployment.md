@@ -41,6 +41,13 @@ docker compose -f docker/docker-compose.dev.yml up -d --build
 - Vault UI: `http://localhost:8200`
 - Docs preview: `http://localhost:8000`
 
+### Plugin test bench
+
+For testing plugins against a real core there is a separate, self-contained bench
+(`docker/bench/bench.sh`): its own compose project per bench, ports on 127.0.0.1 only,
+generated credentials, plugin checkouts mounted read-only and enabled automatically,
+optional two-instance cluster mode. See [Plugin test bench](plugin-test-bench.md).
+
 ## What the development stack does
 
 The development compose file is optimized for fast iteration:

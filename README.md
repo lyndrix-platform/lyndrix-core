@@ -38,6 +38,16 @@ Afterwards:
 - App: `http://localhost:8081`
 - Docs preview: `http://localhost:8000`
 
+To test a plugin against a real core without touching the dev stack, use the plugin
+test bench — one command brings up core, DB and Vault (optionally two cores in cluster
+mode) with your plugin checkout mounted and enabled:
+
+```bash
+docker/bench/bench.sh --plugin ../lyndrix-plugin-foo up      # status | token | test | down | reset
+```
+
+Details: [docs/plugin-test-bench.md](docs/plugin-test-bench.md)
+
 ## Architecture (short)
 
 - `app/main.py`: entry point, middleware, UI/FastAPI routing
@@ -76,6 +86,7 @@ The following are relevant in `app/config.py`, among others:
 - [Docs home](docs/index.md)
 - [Deployment](docs/deployment.md)
 - [Plugin Development](docs/plugins.md)
+- [Plugin test bench](docs/plugin-test-bench.md)
 - [Security](docs/security.md)
 - [Architecture](docs/architecture.md)
 

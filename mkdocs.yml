@@ -29,6 +29,7 @@ nav:
   - Home: index.md
   - Installation: deployment.md
   - Plugin Development: plugins.md
+  - Plugin Test Bench: plugin-test-bench.md
   - Core Components:
       - Overview: core-components/index.md
       - Event Bus: core-components/event-bus.md
