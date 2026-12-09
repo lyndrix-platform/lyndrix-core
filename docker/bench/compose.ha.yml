@@ -1,0 +1,63 @@
+# HA overlay for the plugin test bench (`bench.sh --ha`): two cores in cluster mode
+# (coordinator "db", shared DB/Vault/storage/security volumes) behind a Traefik load
+# balancer that follows docs/ha/building-blocks/load-balancer.md (health check on
+# /api/ready, no response buffering for SSE). Same contract as docker-compose.ha.dev.yml,
+# without the dev stack's TLS hostname and docker.sock.
+#
+# Ports (127.0.0.1 only): BENCH_LB_PORT = load balancer, BENCH_CORE_PORT = instance a,
+# BENCH_CORE_B_PORT = instance b.
+services:
+  core:
+    environment:
+      LYNDRIX_CLUSTER_MODE: cluster
+      LYNDRIX_COORDINATOR: db
+      LYNDRIX_INSTANCE_ID: ${BENCH_NAME:?}-a
+      LYNDRIX_INSTANCE_ROLES: api,leader,runner
+      LYNDRIX_TRUSTED_PROXIES: "*"
+      LYNDRIX_DRAIN_SECONDS: "5"
+
+  core-b:
+    image: lyndrix-bench-core:${BENCH_NAME:?}
+    hostname: core-b
+    restart: unless-stopped
+    env_file: ["${BENCH_STATE_DIR:?}/core.env"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      LYNDRIX_CLUSTER_MODE: cluster
+      LYNDRIX_COORDINATOR: db
+      LYNDRIX_INSTANCE_ID: ${BENCH_NAME:?}-b
+      LYNDRIX_INSTANCE_ROLES: api,leader
+      LYNDRIX_TRUSTED_PROXIES: "*"
+      LYNDRIX_DRAIN_SECONDS: "5"
+      LYNDRIX_UI_ENGINE: ${BENCH_UI_ENGINE:-nicegui}
+    command: uvicorn main:app --host 0.0.0.0 --port 8081 --timeout-graceful-shutdown 5
+    stop_grace_period: 20s
+    ports:
+      - "127.0.0.1:${BENCH_CORE_B_PORT:?}:8081"
+    volumes:
+      - core_storage:/data/storage
+      - core_security:/data/security
+    depends_on:
+      db: {condition: service_healthy}
+      vault: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/api/ready', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  lb:
+    image: traefik:v3.7
+    restart: unless-stopped
+    command:
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.web.address=:8090
+      - --log.level=WARN
+      - --global.sendanonymoususage=false
+      - --global.checknewversion=false
+    ports:
+      - "127.0.0.1:${BENCH_LB_PORT:?}:8090"
+    volumes:
+      - ./lb.yml:/etc/traefik/dynamic.yml:ro
