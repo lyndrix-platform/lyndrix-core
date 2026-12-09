@@ -37,7 +37,7 @@ example after a reboot) brings the same bench back.
 |---|---|
 | `up` | Generates credentials on first run, builds the image once, starts DB + Vault, rewrites `plugin_states` for the mounted plugins (see below), starts the core(s), waits for `/api/ready` on every instance, enables the plugins in dependency order, waits until each is `active` with the mounted version on every instance, prints the summary. On a running, unchanged bench it changes nothing and exits 0. |
 | `down` | Removes containers and network. Volumes (DB, Vault, storage) and credentials stay; `up` resumes. |
-| `reset [--purge] --yes` | The only destructive command: removes containers, network, **all volumes** and the generated credentials, and prints exactly what it deletes first. `--purge` also removes the image and the state dir. Without `--yes` it asks for the bench name (and refuses when stdin is not a terminal). |
+| `reset [--purge] --yes` | The only destructive command: removes containers, network, **all volumes** and the generated credentials, and prints exactly what it deletes first. The bench's settings file (`.dev/bench/<name>/bench.conf`: name, ports, plugin list) and the image stay. `--purge` also removes the image and the state dir. Without `--yes` it asks for the bench name (and refuses when stdin is not a terminal). |
 | `status` | Container states, readiness per instance, plugin id → loaded version → status. |
 | `logs [service] [compose-args]` | `docker compose logs`; default `--tail 200` of every service. Services: `core`, `core-b`, `lb`, `db`, `vault`. |
 | `token` (alias `login`) | Logs in as the bench admin and prints a fresh session token. |
@@ -46,7 +46,7 @@ example after a reboot) brings the same bench back.
 | `sql [STATEMENT]` | Runs a statement in the bench DB (table output), or opens a `mariadb` shell. |
 | `sync-plugins` | Re-reads the mounted manifests, fixes `plugin_states`, restarts the core(s), waits until every plugin is active. Run it after moving a checkout to another commit or version. |
 | `test <plugin-dir> [pytest args]` | Runs the plugin's pytest suite in a one-off container from the bench's core image (see below). |
-| `selftest [--ha]` | Brings up a throwaway bench (`<name>-selftest`, port 18650) with the bundled probe plugin, checks readiness, activation, an authenticated call, idempotent `up`, a version bump through `sync-plugins`, `down`/`up` persistence, and `reset`. Exit 0 = the bench works. |
+| `selftest [--ha]` | Brings up a throwaway bench (`<name>-selftest`, port 18650 unless `--port` is given) with the bundled probe plugin, checks readiness, activation, an authenticated call, idempotent `up`, a version bump through `sync-plugins`, `down`/`up` persistence, and `reset`. Exit 0 = the bench works. |
 
 | Option | Meaning |
 |---|---|
