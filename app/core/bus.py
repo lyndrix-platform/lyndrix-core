@@ -2,7 +2,7 @@ import asyncio
 import inspect
 import threading
 from typing import Dict, List, Callable, Optional, Set
-from core.logger import get_logger, mask_secrets
+from core.logger import get_logger, redact_payload
 
 
 class GlobalEventBus:
@@ -179,7 +179,7 @@ class GlobalEventBus:
         else:
             # Redact sensitive keys by name before stringifying the payload so
             # secrets/PII in arbitrary topics never reach the logs verbatim.
-            self.log.info(f"EVENT: {topic} | Data: {mask_secrets(payload)}")
+            self.log.info(f"EVENT: {topic} | Data: {redact_payload(payload)}")
 
         if topic in self.subscribers:
             # Iterate over a copy: a handler may subscribe/unsubscribe while the

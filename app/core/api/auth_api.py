@@ -12,6 +12,7 @@ from config import settings
 from core.api.security import ApiIdentity, require_api_auth, require_permission
 from core.components.vault.logic.rate_limit import SlidingWindowRateLimiter, normalize_client_address
 from core.logger import get_logger
+from core.safe_paths import resolve_within
 
 log = get_logger("Core:AuthAPI")
 
@@ -52,14 +53,27 @@ def _safe_username_component(username: str) -> str | None:
     return safe
 
 
+def _user_background_dir(username: str) -> Path | None:
+    """The user's background directory below the shared base, or None for a name that has none."""
+    safe = _safe_username_component(username)
+    if safe is None:
+        return None
+    try:
+        return resolve_within(_user_backgrounds_base(), safe)
+    except ValueError:
+        return None
+
+
 def _find_bg_file(username: str, mode: str) -> Path | None:
     """Return the existing background file for a user+mode, or None."""
-    safe = _safe_username_component(username)
-    if safe is None or mode not in _BG_MODES:
+    user_dir = _user_background_dir(username)
+    if user_dir is None or mode not in _BG_MODES:
         return None
-    user_dir = _user_backgrounds_base() / safe
     for ext in _BG_EXTS:
-        candidate = user_dir / f"{mode}{ext}"
+        try:
+            candidate = resolve_within(user_dir, f"{mode}{ext}")
+        except ValueError:  # a symlink pointing out of the user's directory: not an image of theirs
+            continue
         if candidate.is_file():
             return candidate
     return None
@@ -771,8 +785,8 @@ async def upload_my_background(
             status_code=422, detail="Unsupported content type (allowed: png, jpeg, webp)"
         )
 
-    safe = _safe_username_component(identity.username)
-    if safe is None:
+    user_dir = _user_background_dir(identity.username)
+    if user_dir is None:
         raise HTTPException(status_code=400, detail="Invalid username")
 
     data = await file.read()
@@ -781,19 +795,24 @@ async def upload_my_background(
     if not data:
         raise HTTPException(status_code=422, detail="Empty upload")
 
-    user_dir = _user_backgrounds_base() / safe
     user_dir.mkdir(parents=True, exist_ok=True)
 
     # Remove any prior file for this mode with a different extension.
     for prior_ext in _BG_EXTS:
-        prior = user_dir / f"{mode}{prior_ext}"
+        try:
+            prior = resolve_within(user_dir, f"{mode}{prior_ext}")
+        except ValueError:
+            continue
         if prior_ext != ext and prior.exists():
             try:
                 prior.unlink()
             except OSError:
                 pass
 
-    target = user_dir / f"{mode}{ext}"
+    try:
+        target = resolve_within(user_dir, f"{mode}{ext}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid background target")
     target.write_bytes(data)
 
     log.info(f"AUTH API: background ({mode}) uploaded for '{identity.username}'.")

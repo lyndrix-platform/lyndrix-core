@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from config import settings
+from core.safe_paths import resolve_within
 from core.theming.loader import _THEME_ID_RE, load_theme_pack
 from core.theming.models import ThemePack
 from core.theming.schema import (
@@ -198,10 +199,10 @@ class ThemeEngine:
         ids come straight from URLs and file names."""
         if not _THEME_ID_RE.match(theme_id or ""):
             raise ValueError(f"Invalid theme_id: {theme_id!r}")
-        candidate = self.user_dir / theme_id
+        candidate = resolve_within(self.user_dir, theme_id)
         if (candidate / "tokens.json").exists():
             return candidate
-        return self.base_dir / theme_id
+        return resolve_within(self.base_dir, theme_id)
 
     def theme_exists(self, theme_id: str) -> bool:
         try:
@@ -392,9 +393,9 @@ class ThemeEngine:
             # mtime+size (mirrors the per-user background `?v=` cache-buster) so a
             # content change yields a new URL and busts the immutable cache.
             try:
-                st = (self.theme_dir(active_id) / "assets" / bg_file).stat()
+                st = resolve_within(self.theme_dir(active_id), "assets", bg_file).stat()
                 url += f"?v={int(st.st_mtime)}-{st.st_size}"
-            except OSError:
+            except (OSError, ValueError):
                 pass
             css["--lx-bg-image"] = f'url("{url}")'
         else:

@@ -9,6 +9,10 @@ on:
       - "LICENSE"
       - ".gitignore"
 
+# Checkout and the checks only read the repository.
+permissions:
+  contents: read
+
 jobs:
   lint-and-test:
     name: Code Quality & Smoketest

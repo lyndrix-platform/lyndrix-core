@@ -213,3 +213,33 @@ def test_jwt_like_dotted_identifiers_are_not_mistaken_for_tokens():
     for text in ("module eyJ.short.x loaded", "version 1.11.1 of lyndrix.plugin.monitoring",
                  "file eyJustATest.txt saved"):
         assert mask_text(text) == text
+
+
+# --- identifier splitting stays linear and keeps its meaning ---------------------------------
+
+def test_split_words_handles_the_usual_identifier_shapes():
+    from core.logger import _split_words
+
+    assert _split_words("githubToken") == ["github", "Token"]
+    assert _split_words("HTTPServer") == ["HTTP", "Server"]
+    assert _split_words("LDAP_BIND_PASSWORD") == ["LDAP", "BIND", "PASSWORD"]
+    assert _split_words("api-key2") == ["api", "key", "2"]
+    assert _split_words("") == []
+
+
+def test_split_words_is_linear_on_hostile_names():
+    import time
+
+    from core.logger import _split_words
+
+    start = time.perf_counter()
+    for name in ("A" * 200_000 + "a", "aA" * 100_000, "A1" * 100_000):
+        _split_words(name)
+    assert time.perf_counter() - start < 2.0
+
+
+def test_url_userinfo_is_masked_and_the_scheme_kept():
+    from core.logger import mask_text
+
+    assert mask_text("clone https://bot:hunter2@git.example/x.git ok") == "clone https://***@git.example/x.git ok"
+    assert mask_text("ssh://git@host/repo") == "ssh://git@host/repo"

@@ -213,6 +213,31 @@ For any non-local environment, apply these minimum controls:
 - review application logs to ensure secrets are never logged
 - protect access to the host paths that store Vault and database data
 
+## Code scanning
+
+GitHub code scanning (CodeQL, default setup for Python and Actions) runs on every pull request and on `main`;
+the ruleset of `main` blocks a merge that adds an alert of severity high or above. Open alerts are fixed
+in the code, not dismissed; an alert is dismissed only when it is a false positive, with the reason written
+in the comment and in the code next to it.
+
+Before opening a pull request, run the same queries locally against the working tree (the Python
+bundle of the CodeQL CLI is enough, no build is needed):
+
+```bash
+codeql database create /tmp/lyndrix-db --language=python --source-root=.
+codeql database analyze /tmp/lyndrix-db codeql/python-queries:codeql-suites/python-code-scanning.qls \
+  --format=sarif-latest --output=/tmp/lyndrix-codeql.sarif
+```
+
+Patterns that keep recurring, and what the code does about them:
+
+- **File paths from request values** go through `core.safe_paths.resolve_within` (one base directory) or
+  `resolve_within_any` (a list of allowed roots).
+- **Regular expressions on request values** must not backtrack: prefer a small loop over a pattern like
+  `[A-Z]+(?![a-z])`, and anchor patterns at a literal.
+- **Passwords** are stored with Argon2. A fast hash is only for random tokens that the platform itself
+  generated (API keys) and for in-memory cache keys.
+
 ## Security-relevant events
 
 Important topics to watch during operations:
