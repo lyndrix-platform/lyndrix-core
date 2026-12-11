@@ -22,7 +22,7 @@ The `cluster_*` tables need no special handling; stale rows are pruned after a r
    master key (the core does this on boot when both are present).
 2. Restore the database dump into an empty `lyndrix_db`.
 3. Mount `/data/storage` from backup.
-4. Start **one** core instance in single mode first, log in, check Settings → Plugins (plugins
+4. Start **one** core instance in single mode first, log in, check Settings → Plugins & integrations (plugins
    re-install if the folder is missing) and the monitors/records.
 5. Switch to cluster mode and start the other instances.
 

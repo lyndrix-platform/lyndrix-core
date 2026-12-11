@@ -9,7 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The core is released as the image `ghcr.io/lyndrix-platform/lyndrix-core:<version>`; the version is
 `app/version.py` (a push to `main` builds the image and creates the tag `v<version>`).
 
-## [1.13.0] - Unreleased
+## [1.13.1] - 2026-12-11
+
+### Changed
+- **Translations** (`ui` namespace, German and English) for the settings overview of React shell 1.12: repairs,
+  updates, categories, the plugin configuration tab and the PIN approvals card. Texts only, no code or API change.
+- Docs: where the administration pages are in the React shell.
+
+## [1.13.0] - 2026-12-06
 Building blocks for dashboard, connector and card plugins. Plugin API **1.15.0** (was 1.14.0). Everything
 is additive: an existing plugin, shell or deployment needs no change.
 
