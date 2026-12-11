@@ -7,7 +7,9 @@ command: Vault initialised and unsealed, `/api/ready` green, every mounted plugi
 registered in `plugin_states` with the mounted version and active. It is meant for
 plugin developers and for agents that verify plugin changes against a real core.
 
-Host requirements: bash, Docker with the compose plugin, curl, python3 (stdlib only).
+Host requirements: **bash 4.4 or newer** (the script checks this first and stops with a
+message; on macOS `brew install bash` and run the script with that bash), Docker with the
+compose plugin, curl, python3 (stdlib only).
 
 ## Quick start
 
@@ -42,21 +44,37 @@ example after a reboot) brings the same bench back.
 | `logs [service] [compose-args]` | `docker compose logs`; default `--tail 200` of every service. Services: `core`, `core-b`, `lb`, `db`, `vault`. |
 | `token` (alias `login`) | Logs in as the bench admin and prints a fresh session token. |
 | `env` | Prints `export LYNDRIX_BENCH_URL=… LYNDRIX_BENCH_TOKEN=…` for `eval`. |
-| `api METHOD PATH [JSON]` | One authenticated call as the bench admin, prints the JSON answer (exit 1 on HTTP ≥ 400). |
+| `api METHOD PATH [JSON]` | One authenticated call as the bench admin, prints the JSON answer (exit 1 on HTTP ≥ 400). `PATH` must start with a single `/` (`/api/plugins`); anything else is refused, so the admin token can never be sent to another host. |
 | `sql [STATEMENT]` | Runs a statement in the bench DB (table output), or opens a `mariadb` shell. |
 | `sync-plugins` | Re-reads the mounted manifests, fixes `plugin_states`, restarts the core(s), waits until every plugin is active. Run it after moving a checkout to another commit or version. |
 | `test <plugin-dir> [pytest args]` | Runs the plugin's pytest suite in a one-off container from the bench's core image (see below). |
-| `selftest [--ha]` | Brings up a throwaway bench (`<name>-selftest`, port 18650 unless `--port` is given) with the bundled probe plugin, checks readiness, activation, an authenticated call, idempotent `up`, a version bump through `sync-plugins`, `down`/`up` persistence, and `reset`. Exit 0 = the bench works. |
+| `selftest [--ha]` | Brings up a throwaway bench (`<name>-selftest`, port 18650 unless `--port` is given) with the bundled probe plugin, checks readiness, activation, an authenticated call, idempotent `up`, a version bump through `sync-plugins`, `down`/`up` persistence, `up`/`status`/`sync-plugins` with `--no-plugins` (empty plugin list), the `--name` prefix rule, and `reset`. Exit 0 = the bench works. |
 
 | Option | Meaning |
 |---|---|
-| `--name NAME` | Compose project name (default `lxbench`, or `$LYNDRIX_BENCH_NAME`). One bench per name. |
+| `--name NAME` | Compose project name. Must start with `lxbench` (default `lxbench`, or `$LYNDRIX_BENCH_NAME`; e.g. `lxbench-foo`), anything else is refused. One bench per name. |
 | `--port BASE` | Port base (default 18600). Single: core = BASE. `--ha`: load balancer = BASE, instance a = BASE+1, instance b = BASE+2. Always bound to 127.0.0.1. |
 | `--plugin DIR` | Plugin checkout or worktree to mount (repeatable). Replaces the stored list; `--no-plugins` clears it. |
 | `--ha` / `--single` | Two cores (`LYNDRIX_CLUSTER_MODE=cluster`, coordinator `db`) behind Traefik, or one core in single mode (default). |
 | `--ui DIST` / `--no-ui` | Serve a built `lyndrix-ui` dist at `/app` (build it with `VITE_BASE=/app/`). |
 | `--build` | Rebuild the core image from this checkout. Without it the image is built only once, so `up` stays a no-op. |
 | `--timeout SEC` | Readiness/activation timeout (default 300). |
+| `--yes`, `--purge` | Confirm `reset` without asking / also drop image and state dir. |
+| `--` | End of bench options. Everything after it goes to the command untouched, see below. |
+
+### Arguments for pytest, compose logs and friends
+
+Bench options are recognised anywhere on the command line, also behind the command. That
+is a problem for arguments of the same spelling that belong to the tool the bench calls
+(`pytest --timeout`, `--build`/`--yes`/`-h` of something else). Put them **after `--`**:
+
+```bash
+docker/bench/bench.sh test ~/src/plugin-foo -- --timeout 30 -x -k "not slow"
+docker/bench/bench.sh logs core -- --since 10m --no-log-prefix
+```
+
+Without the `--`, `--timeout 30` would be taken as the bench's readiness timeout and
+`-h` would print the bench help.
 
 ## What the bench takes care of
 
@@ -117,7 +135,8 @@ The `tester` container uses the bench's core image, so the suite runs against ex
 the core the bench runs: `PYTHONPATH=/app` (the core), `LYNDRIX_CLUSTER_MODE=single`,
 `LYNDRIX_COORDINATOR=local`. The checkout is mounted read-only and copied to
 `/work/plugin` (without `.git`, `vendor`, `node_modules`); pytest runs with
-`-p no:cacheprovider`. It installs `pytest`, `pytest-asyncio`, `httpx` and the
+`-p no:cacheprovider`; `core.services` is imported before the suite is collected (the
+required order before `core.api`), so a plugin's `conftest.py` does not need to. It installs `pytest`, `pytest-asyncio`, `httpx` and the
 plugin's `requirements.txt` (pip cache in a bench volume); add more with
 `BENCH_TEST_PIP="pkg1 pkg2"`. The bench does not have to be up; when it is, the
 container sits in the bench network and `LYNDRIX_BENCH_URL=http://core:8081` points
@@ -125,16 +144,26 @@ at it.
 
 ## Two benches side by side
 
-Give each its own name and port base:
+Give each its own name (it must start with `lxbench`) and port base:
 
 ```bash
-docker/bench/bench.sh --name foo --port 18600 --plugin ~/src/plugin-foo up
-docker/bench/bench.sh --name foo-ha --port 18610 --ha --plugin ~/src/plugin-foo up
-docker/bench/bench.sh --name foo-ha token
+docker/bench/bench.sh --name lxbench-foo --port 18600 --plugin ~/src/plugin-foo up
+docker/bench/bench.sh --name lxbench-foo-ha --port 18610 --ha --plugin ~/src/plugin-foo up
+docker/bench/bench.sh --name lxbench-foo-ha token
 ```
 
 Each name is a separate compose project with its own volumes, network, credentials and
 image tag (`lyndrix-bench-core:<name>`).
+
+### What the bench may delete
+
+`down`, `up` (`--remove-orphans`) and `reset` work on the compose project named by
+`--name`. To keep them away from anything else on the Docker host, the name must start
+with `lxbench`, and every container, volume and network the bench creates carries the
+label `lyndrix.bench=<name>`. `reset` selects what it removes by that label, and every
+command that removes something first checks that the project contains nothing without
+the label; if it does (a foreign project that happens to use the name), the command
+stops with the list of those resources and touches nothing — pick another `--name`.
 
 ## Limits
 
@@ -163,4 +192,7 @@ The bench is a throwaway development environment, not production-like:
 | `… not loaded (check the core log for an import error)` | `bench.sh logs core | grep -i error`; typical: a requirement missing from the core image, or the plugin imports core internals instead of `core.api`. |
 | `login … failed: HTTP 401` | The credentials in `core.env` do not match the DB (e.g. the env file was deleted). `reset --yes`. |
 | Port already in use | Choose another `--port` base; check `docker ps` for another bench. |
-| Plugin tests fail with circular-import errors | The suite must import `core.services` before `core.api` (conftest); the bench only provides the path. |
+| `bench: bash >= 4.4 is required` | Old bash (macOS ships 3.2). Install a current bash and run the script with it. |
+| `bench: compose project '…' already contains container(s) that are not bench resources` | A foreign compose project uses the bench's name. Choose another `--name`; the bench will not touch it. |
+| `test` ignores or misreads `--timeout`, `--build`, `-h` | These are bench options unless they come after `--`: `bench.sh test <dir> -- --timeout 30`. |
+| Plugin tests fail with circular-import errors | `bench.sh test` preloads `core.services` before pytest starts (a small pytest plugin in the tester container), so the order is right there. Running pytest some other way, import `core.services` before `core.api` in your `conftest.py`. |

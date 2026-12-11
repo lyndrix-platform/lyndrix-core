@@ -218,6 +218,8 @@ def read_manifest(plugin_dir: str) -> dict:
 
 
 def load_plugins(dirs: list[str]) -> list[dict]:
+    if any(not d for d in dirs):
+        die("an empty plugin path was passed to the helper (internal error)")
     plugins = [read_manifest(d) for d in dirs]
     seen: dict = {}
     for p in plugins:
@@ -493,7 +495,19 @@ def cmd_token(env_path: str, url: str) -> None:
     print(login(read_env(env_path), url))
 
 
+def check_api_path(path: str) -> str:
+    """The admin token is sent along, so ``path`` must be a path on the bench itself.
+
+    ``f"{url}{path}"`` with ``@evil.example/x`` or ``.evil.example`` would otherwise
+    change the host the request goes to.
+    """
+    if not path.startswith("/") or path.startswith("//") or "\\" in path or any(c.isspace() or ord(c) < 32 for c in path):
+        die(f"api: PATH must be a plain path starting with a single '/', got {path!r} (the admin token is only sent to the bench)")
+    return path
+
+
 def cmd_api(env_path: str, url: str, method: str, path: str, body: str | None) -> None:
+    check_api_path(path)
     env = read_env(env_path)
     token = login(env, url)
     payload = json.loads(body) if body else None

@@ -6,9 +6,17 @@
 # benches side by side, one compose project each), ports on 127.0.0.1 only, named
 # volumes instead of ../.dev bind mounts, no Traefik/docker.sock/docs, core code
 # baked into the image (the bench tests plugins against a fixed core build).
+#
+# Ownership: every container, volume and network carries the label lyndrix.bench=<name>.
+# bench.sh removes things only through this label (plus the compose project), and refuses
+# to touch a project of the same name that holds unlabelled resources.
+x-bench-labels: &bench-labels
+  lyndrix.bench: ${BENCH_NAME:?run docker/bench/bench.sh}
+
 services:
   db:
     image: mariadb:12.2.2
+    labels: *bench-labels
     restart: unless-stopped
     env_file: ["${BENCH_STATE_DIR:?run docker/bench/bench.sh}/db.env"]
     volumes:
@@ -23,6 +31,7 @@ services:
 
   vault:
     image: hashicorp/vault:latest
+    labels: *bench-labels
     restart: unless-stopped
     cap_add: [IPC_LOCK]
     environment:
@@ -39,6 +48,7 @@ services:
       context: ../..
       dockerfile: docker/Dockerfile
     image: lyndrix-bench-core:${BENCH_NAME:?}
+    labels: *bench-labels
     hostname: core
     restart: unless-stopped
     env_file: ["${BENCH_STATE_DIR:?}/core.env"]
@@ -71,6 +81,7 @@ services:
   # core on PYTHONPATH, single-mode env, plugin copied to /work so the checkout stays clean.
   tester:
     profiles: [test]
+    labels: *bench-labels
     image: lyndrix-bench-core:${BENCH_NAME:?}
     entrypoint: ["/bin/bash", "/bench/run_plugin_tests.sh"]
     environment:
@@ -91,8 +102,12 @@ services:
         read_only: true
 
 volumes:
-  db_data:
-  vault_data:
-  core_storage:
-  core_security:
-  pip_cache:
+  db_data: {labels: *bench-labels}
+  vault_data: {labels: *bench-labels}
+  core_storage: {labels: *bench-labels}
+  core_security: {labels: *bench-labels}
+  pip_cache: {labels: *bench-labels}
+
+networks:
+  default:
+    labels: *bench-labels
