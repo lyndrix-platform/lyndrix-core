@@ -10,7 +10,7 @@ Usage::
 from datetime import datetime
 
 __version__: str = "1.13.2"
-__version_info__: tuple[int, int, int] = (1, 13, 1)
+__version_info__: tuple[int, int, int] = (1, 13, 2)
 __release_date__: str = "2026-12-11"
 __codename__: str = "Safe Harbor"
 
