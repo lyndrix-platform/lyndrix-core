@@ -1,7 +1,7 @@
 # Service-Umzug zwischen Hosts (Host-Migration im IaC Orchestrator)
 
 Stand: 2026-12-11, Idee/Design (Phase 0). Autor: Hermes im Auftrag von Marvin.
-Status: 💡 Idee – offene Fragen in Abschnitt 8 klären, dann P1.
+Status: 📐 Design – Entscheidungen Marvin vom 2026-12-11 eingearbeitet (Abschnitt 8), Rest offen.
 
 ## 1. Ziel
 
@@ -10,8 +10,8 @@ soll der IaC Orchestrator das **erkennen** und den Umzug **vollständig begleite
 
 1. **Erkennen:** Service mit stabiler Identität (`service_id`) taucht mit neuem Ziel-Host auf,
    alter Host verliert ihn → Ereignis „Host-Migration“ statt „neuer Service + entfernter Service“.
-2. **Daten migrieren:** Persistente Daten (bei Docker: Bind-Mounts / Volumes unter
-   `/export/docker/<service>/…`) vom alten auf den neuen Host kopieren, bevor der Service dort startet.
+2. **Daten migrieren:** Persistente Daten liegen **per Pflicht immer unter `/export/docker/aac-*`**
+   und werden per rsync (SSH-Keys) vom alten auf den neuen Host kopiert, bevor der Service dort startet.
 3. **Deployen:** Service auf Host B deployen, Health prüfen.
 4. **Aufräumen mit Bestätigung:** Nach erfolgreichem Deployment erscheint in der UI unter
    **Wartung** ein Prompt „Alte Daten auf Host A löschen?“. Erst nach Bestätigung werden Container,
@@ -55,6 +55,12 @@ Dateikopie; optional Hook `pre_migrate`/`post_migrate` in `service.yml` für Dum
 
 ## 4. Erkennung / Identität
 
+**Entscheidung:** Das Backend kennt die Service-ID bereits (Grundlage der Erkennung). Zusätzlich
+bekommt jede `service.yml` eine **`uid`** (stabil, UUID; einmal vergeben, nie ändern) als
+SSoT-seitige Identität – damit überleben auch Umbenennungen und Repo-Umzüge. Fehlt die `uid`,
+fällt der Orchestrator auf die Backend-ID zurück und meldet eine Reparatur („uid fehlt“).
+
+
 - Benötigt eine **stabile `service_id`** pro Service, unabhängig von Host und Stage.
   Kandidaten: (a) `service.yml` → `metadata.id` (neues Pflichtfeld, UUID oder Slug),
   (b) Repo-Name `aac-<service>` + Instanzname, (c) Kombination Service-Name + Stage.
@@ -72,6 +78,29 @@ Dateikopie; optional Hook `pre_migrate`/`post_migrate` in `service.yml` für Dum
   bei Fehler **„Rollback“**.
 - Badge im Settings → Reparaturen („1 Migration wartet auf Aufräumen“).
 
+
+## 5a. Check `/export/docker` auf allen IaC-Hosts (Waisen-Daten)
+
+- Periodischer, rein lesender Scan von `/export/docker/aac-*` auf allen vom Orchestrator verwalteten
+  Hosts: Verzeichnis, Größe, letzte Änderung.
+- Abgleich mit dem Soll aus dem SSoT: Ordner ohne Service auf diesem Host ⇒ **„verwaiste Daten“**
+  (z. B. Reste früherer Umzüge, entfernte Services). Ordner, die nicht dem Muster `aac-*` folgen ⇒ Hinweis.
+- Anzeige unter Wartung / Settings → Reparaturen; Löschen nur per Bestätigung (gleiche Freigabe wie
+  Cleanup, siehe 6a). Kein automatisches Löschen.
+
+## 5b. Pre-Deploy-Check: Mountpoints & Dateisysteme
+
+- Vor jedem Start (Deploy, Migration, Redeploy) prüft der Orchestrator auf dem Ziel-Host:
+  - alle Bind-Mount-Quellen aus der Compose/`service.yml` existieren,
+  - benötigte **fstab-/Netz-Mounts** (NFS/SMB, z. B. Medien-Shares) sind tatsächlich gemountet
+    (`findmnt`, nicht nur Verzeichnis vorhanden – sonst schreibt der Container ins leere Mountpoint-Verzeichnis),
+  - Platz/Schreibbarkeit von `/export/docker/aac-<service>`.
+- **Verhalten:**
+  - Fehlender **externer** Mount (fstab/NFS), den der Service braucht ⇒ Deploy **blockiert**, Reparatur-Eintrag.
+  - Eigene Daten-Verzeichnisse unter `/export/docker/aac-<service>` fehlen ⇒ **kein Abbruch**:
+    bei neuen Deployments normal anlegen (Erst-Deploy darf nicht scheitern); bei bestehenden Services
+    nur Warnung („Daten-Verzeichnis war leer/fehlte“).
+
 ## 6. Datenmodell / API (Skizze)
 
 - Tabelle `orch_migrations`: `id, service_id, from_host, to_host, state, bytes, started_at,
@@ -83,20 +112,29 @@ Dateikopie; optional Hook `pre_migrate`/`post_migrate` in `service.yml` für Dum
 - Bus-Events: `iac.migration.started|verified|awaiting_cleanup|cleaned|failed` (Monitoring:
   Wartungszustand für X während Umzug; ITSM: Change-Record optional).
 
+## 6a. Freigabe destruktiver Aktionen
+
+- Basis: Rolle **`iac:manage`** reicht für Cleanup, Rollback und Löschen verwaister Daten.
+- Optional: **PIN-Gate** über das Plugin `pin_approval` (Scope z. B. `iac.destructive`). Ist eine PIN
+  hinterlegt, verlangen diese Aktionen zusätzlich die PIN; ohne hinterlegte PIN gilt nur die Rolle.
+
 ## 7. Nicht im Scope (P1)
 
 - Kubernetes-Workloads (PVC-Migration) – später eigener Abschnitt.
 - Live-Migration ohne Downtime.
 - Cross-Site-Umzüge mit großem Datenvolumen über WAN (Hetzner ↔ onprem) – erst nach Messung.
 
-## 8. Offene Fragen (für Marvin)
+## 8. Entscheidungen (Marvin, 2026-12-11)
 
-1. **Service-ID:** Welche Quelle? Neues Pflichtfeld `metadata.id` in `service.yml` oder Ableitung
-   aus Repo-/Service-Namen?
-2. **Transport:** rsync über SSH (Ansible-Key) vom Orchestrator/Runner aus, direkt A→B, oder über
-   den geplanten `lyndrix-agent`?
-3. **Welche Pfade gelten als „Daten“?** Nur `/export/docker/<service>/` oder auch benannte
-   Docker-Volumes und zusätzliche Mounts (z. B. NFS → dann gar nicht kopieren)?
-4. **Downtime-Fenster:** Migration nur im Wartungsfenster oder sofort mit Override?
-5. **Aufbewahrung:** Erinnerung, wenn alte Daten X Tage nicht gelöscht wurden? Wert für X?
-6. **Freigabe fürs Löschen:** Reicht Rolle `iac:manage` oder zusätzlich PIN?
+1. **Service-ID:** Backend-ID vorhanden; zusätzlich `uid` in `service.yml` einführen. ✅
+2. **Transport:** rsync über SSH mit den vorhandenen Keys. ✅
+3. **Daten-Pfade:** Pflicht-Konvention `/export/docker/aac-*`. ✅ + Waisen-Scan (5a).
+4. **Zeitpunkt:** Umzüge unterliegen den Deployment-Wartungsfenster-Regeln (inkl. Override). ✅
+5. **Pre-Deploy-Mount-Check** (5b): externe Mounts blockieren, eigene FS nie blockierend. ✅
+6. **Freigabe:** `iac:manage`, optional PIN-Gate (6a). ✅
+
+## 9. Noch offen
+
+- Erinnerung, wenn alte Daten nach X Tagen nicht gelöscht wurden (Wert für X)?
+- `uid`-Rollout: per Skript in alle `aac-*`-Repos (MRs) oder beim nächsten Touch je Repo?
+- Rsync direkt A→B (Host-zu-Host-Key nötig) oder über den Runner als Relay?
