@@ -88,7 +88,7 @@ Shipped plugins:
 
 ## Verify
 
-Install a plugin on instance A (Settings → Plugins) and watch `GET /api/plugins` on B — it
+Install a plugin on instance A (Settings → Plugins & integrations) and watch `GET /api/plugins` on B — it
 appears within seconds (shared mount) or after the download. Settings → Cluster → *Plugin
 placement* shows where every plugin runs and who holds its lease.
 

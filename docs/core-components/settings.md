@@ -139,3 +139,28 @@ Notes:
 
 - run the JavaScript snippet in browser DevTools, not in bash
 - if fonts still look stale after changes, hard reload (`Ctrl+Shift+R`)
+
+## Settings in the React shell (1.12+)
+
+Everything administrative is behind **Settings**; the sidebar has no separate entries for users or plugins and no
+health summary. A badge on the Settings entry counts open repairs and available updates.
+
+| Area | What it holds | Needs |
+|---|---|---|
+| Repairs | Plugins that failed, are blocked or report a problem; Vault or database disconnected; instance not ready | `feature:plugins.manage` or `admin:read` |
+| Updates | Plugins with a newer release; progress of running operations (also `admin:read`) and "update all" (also `admin:write`) | `feature:plugins.manage` or `admin:read` |
+| Plugins & integrations | Installed plugins (status, version, update, settings), marketplace, and the reconciliation configuration | `feature:plugins.manage` (configuration tab: `admin:read`) |
+| Connectors / Dashboards / Cards | The same list filtered by plugin kind; shown when such a plugin is installed | `feature:plugins.manage` |
+| Users & permissions | Users, groups, permissions (`/users`) | `feature:users.view` |
+| Security | Sign-in providers; PIN approvals when `lyndrix.plugin.pin_approval` is installed (also `feature:plugins.manage`) | `admin:read` |
+| Profile, Appearance, System Info | Per user | any signed-in user |
+| General, Notifications, Cluster | Platform configuration | `admin:read` |
+
+Repairs and updates are derived from `GET /api/plugins`, `GET /api/health` and `GET /api/system/info`; the shell
+needs no dedicated endpoint. Core and shell versions are not checked for newer releases.
+
+Without `feature:plugins.manage` an administrator finds the reconciliation configuration as the settings entry
+"Plugins" (`/settings?section=plugins`).
+
+The routes `/plugins` and `/users` keep working, so links and start-page settings stay valid;
+`/settings?section=plugins` leads to `/plugins?tab=config`.

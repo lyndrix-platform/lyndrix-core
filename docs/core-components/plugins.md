@@ -92,4 +92,4 @@ opens a live log modal for **any** module — plugins and core components alike.
 - `requirements.txt` without a matching `vendor/` directory is treated as a warning condition
 - repository names with dashes are normalized to underscores for Python imports
 - plugin secret access is scoped through `ModuleContext`
-- `LYNDRIX_PLUGINS_DESIRED` (comma-separated `url[@version]`) is reconcilable from a marketplace-fed picker in **Settings → Plugins**, which writes the same string
+- `LYNDRIX_PLUGINS_DESIRED` (comma-separated `url[@version]`) is reconcilable from a marketplace-fed picker in **Settings → Plugins & integrations → Configuration** (React shell 1.12+), which writes the same string
