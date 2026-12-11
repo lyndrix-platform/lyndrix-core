@@ -1,0 +1,17 @@
+# Traefik file provider for the HA bench: round robin over both cores, active
+# health check on GET /api/ready (never /api/health), no buffering (SSE).
+http:
+  routers:
+    lyndrix:
+      rule: "PathPrefix(`/`)"
+      entryPoints: [web]
+      service: lyndrix
+  services:
+    lyndrix:
+      loadBalancer:
+        servers:
+          - url: "http://core:8081"
+          - url: "http://core-b:8081"
+        healthCheck: {path: /api/ready, interval: 3s, timeout: 2s}
+        responseForwarding: {flushInterval: "-1"}
+        passHostHeader: true

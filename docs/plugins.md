@@ -426,6 +426,12 @@ dependencies=[
 
 ---
 
+## Testing against a real core
+
+`docker/bench/bench.sh --plugin <your-checkout> up` starts a real core with the plugin
+mounted and enabled; `bench.sh test <your-checkout>` runs its pytest suite with the core
+on the path in single mode. See [Plugin test bench](plugin-test-bench.md).
+
 ## Installation and versioning
 
 Lyndrix can install plugins directly from GitHub repositories.

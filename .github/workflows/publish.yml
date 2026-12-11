@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - "mkdocs.yml"
+      - "docker/bench/**" # plugin test bench: dev tooling, not part of the image
       - "LICENSE"
       - ".gitignore"
   workflow_dispatch:
