@@ -87,7 +87,8 @@
     "appearance_desc": "Theme, background and start page",
     "cluster_desc": "Instances, leader and plugin placement",
     "info_desc": "Versions, uptime and connections",
-    "native_desc": "This app's connection to the server"
+    "native_desc": "This app's connection to the server",
+    "hub_plugins_config_desc": "Which plugins the platform installs by itself"
   },
   "native_section": {
     "backend_title": "Backend server",
@@ -522,7 +523,10 @@
       }
     },
     "filter_result": "{{shown}} of {{total}} shown",
-    "tab_config": "Configuration"
+    "tab_config": "Configuration",
+    "status_blocked": "Blocked",
+    "status_degraded": "Degraded",
+    "status_error": "Error"
   },
   "dashboard": {
     "greeting_morning": "Good morning",
