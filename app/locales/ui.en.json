@@ -12,7 +12,9 @@
     "section_system": "System",
     "plugin_inactive": "Plugin inactive",
     "plugin_no_route": "No UI route configured",
-    "section_services": "Services"
+    "section_services": "Services",
+    "settings_attention_one": "{{count}} repair or update",
+    "settings_attention_other": "{{count}} repairs and updates"
   },
   "shell": {
     "open_nav": "Open navigation",
@@ -51,7 +53,41 @@
     "env_global_warning_other": "{{count}} values locked by environment variables",
     "env_global_hint": "Settings provided via environment variables take precedence and cannot be changed at runtime. They override stored values on every restart.",
     "no_editable": "No configurable settings available.",
-    "cluster": "Cluster"
+    "cluster": "Cluster",
+    "group_extensions": "Extensions",
+    "group_access": "Account & access",
+    "group_system": "System",
+    "overview": "Overview",
+    "repairs": "Repairs",
+    "repairs_none": "No problems found",
+    "repairs_open_one": "{{count}} open",
+    "repairs_open_other": "{{count}} open",
+    "updates": "Updates",
+    "updates_none": "Plugins are up to date",
+    "updates_open_one": "{{count}} available",
+    "updates_open_other": "{{count}} available",
+    "updates_scope": "Plugin updates are listed here. The running core and UI versions are under System Info.",
+    "state_loading": "Checking …",
+    "state_unknown": "State not available right now",
+    "hub_plugins": "Plugins & integrations",
+    "hub_plugins_desc": "Install, enable, update and configure",
+    "hub_connectors": "Connectors",
+    "hub_connectors_desc": "Links to other systems",
+    "hub_dashboards": "Dashboards",
+    "hub_dashboards_desc": "Dashboard plugins and their settings",
+    "hub_cards": "Cards",
+    "hub_cards_desc": "Additional cards for dashboards",
+    "hub_users": "Users & permissions",
+    "hub_users_desc": "Accounts, groups and permissions",
+    "security": "Security",
+    "security_desc": "Sign-in methods and approvals",
+    "profile_desc": "Name, password and your API keys",
+    "general_desc": "Basic platform settings",
+    "notifications_desc": "Channels and delivery",
+    "appearance_desc": "Theme, background and start page",
+    "cluster_desc": "Instances, leader and plugin placement",
+    "info_desc": "Versions, uptime and connections",
+    "native_desc": "This app's connection to the server"
   },
   "native_section": {
     "backend_title": "Backend server",
@@ -485,7 +521,8 @@
         "description": "Colours and look of the interface."
       }
     },
-    "filter_result": "{{shown}} of {{total}} shown"
+    "filter_result": "{{shown}} of {{total}} shown",
+    "tab_config": "Configuration"
   },
   "dashboard": {
     "greeting_morning": "Good morning",
@@ -983,5 +1020,23 @@
     "instance_skipped": "no report",
     "instance_installing": "installing",
     "instance_gone": "left the cluster"
+  },
+  "repairs": {
+    "plugin_fault": "{{name}}: {{status}}",
+    "plugin_health": "{{name}} reports a problem",
+    "vault": "Vault is not connected",
+    "database": "The database is not connected",
+    "not_ready": "This instance is not ready",
+    "degraded": "The platform is running degraded",
+    "open_plugin": "Show in plugin management",
+    "open_info": "Show system state",
+    "severity_error": "Error",
+    "severity_warning": "Warning"
+  },
+  "security": {
+    "pin_title": "Approvals (PIN)",
+    "pin_desc": "Time-limited approvals by PIN: method, unlock and kill switch.",
+    "pin_inactive": "The plugin is installed but cannot be configured (status: {{status}}).",
+    "pin_open": "PIN settings"
   }
 }

@@ -12,7 +12,9 @@
     "section_system": "System",
     "plugin_inactive": "Plugin inaktiv",
     "plugin_no_route": "Keine UI-Route konfiguriert",
-    "section_services": "Dienste"
+    "section_services": "Dienste",
+    "settings_attention_one": "{{count}} Reparatur oder Update",
+    "settings_attention_other": "{{count}} Reparaturen und Updates"
   },
   "shell": {
     "open_nav": "Navigation öffnen",
@@ -51,7 +53,41 @@
     "env_global_warning_other": "{{count}} Werte durch Umgebungsvariablen gesperrt",
     "env_global_hint": "Über Umgebungsvariablen gesetzte Einstellungen haben Vorrang und können zur Laufzeit nicht geändert werden. Sie überschreiben gespeicherte Werte bei jedem Neustart.",
     "no_editable": "Keine konfigurierbaren Einstellungen verfügbar.",
-    "cluster": "Cluster"
+    "cluster": "Cluster",
+    "group_extensions": "Erweiterungen",
+    "group_access": "Konto & Zugriff",
+    "group_system": "System",
+    "overview": "Übersicht",
+    "repairs": "Reparaturen",
+    "repairs_none": "Keine Probleme erkannt",
+    "repairs_open_one": "{{count}} offen",
+    "repairs_open_other": "{{count}} offen",
+    "updates": "Updates",
+    "updates_none": "Plugins sind aktuell",
+    "updates_open_one": "{{count}} verfügbar",
+    "updates_open_other": "{{count}} verfügbar",
+    "updates_scope": "Gezeigt werden Plugin-Updates. Die laufenden Versionen von Core und Oberfläche stehen unter System Info.",
+    "state_loading": "Wird geprüft …",
+    "state_unknown": "Zustand gerade nicht abrufbar",
+    "hub_plugins": "Plugins & Integrationen",
+    "hub_plugins_desc": "Installieren, aktivieren, aktualisieren und einstellen",
+    "hub_connectors": "Konnektoren",
+    "hub_connectors_desc": "Anbindungen an andere Systeme",
+    "hub_dashboards": "Dashboards",
+    "hub_dashboards_desc": "Dashboard-Plugins und ihre Einstellungen",
+    "hub_cards": "Karten",
+    "hub_cards_desc": "Zusätzliche Karten für Dashboards",
+    "hub_users": "Benutzer & Rechte",
+    "hub_users_desc": "Konten, Gruppen und Berechtigungen",
+    "security": "Sicherheit",
+    "security_desc": "Anmeldeverfahren und Freigaben",
+    "profile_desc": "Name, Passwort und eigene API-Schlüssel",
+    "general_desc": "Grundeinstellungen der Plattform",
+    "notifications_desc": "Kanäle und Zustellung",
+    "appearance_desc": "Design, Hintergrund und Startseite",
+    "cluster_desc": "Instanzen, Leader und Verteilung der Plugins",
+    "info_desc": "Versionen, Laufzeit und Verbindungen",
+    "native_desc": "Verbindung dieser App zum Server"
   },
   "native_section": {
     "backend_title": "Backend-Server",
@@ -485,7 +521,8 @@
         "description": "Farben und Erscheinungsbild der Oberfläche."
       }
     },
-    "filter_result": "{{shown}} von {{total}} angezeigt"
+    "filter_result": "{{shown}} von {{total}} angezeigt",
+    "tab_config": "Konfiguration"
   },
   "dashboard": {
     "greeting_morning": "Guten Morgen",
@@ -983,5 +1020,23 @@
     "instance_skipped": "keine Rückmeldung",
     "instance_installing": "installiert",
     "instance_gone": "Cluster verlassen"
+  },
+  "repairs": {
+    "plugin_fault": "{{name}}: {{status}}",
+    "plugin_health": "{{name}} meldet ein Problem",
+    "vault": "Vault ist nicht verbunden",
+    "database": "Die Datenbank ist nicht verbunden",
+    "not_ready": "Diese Instanz ist nicht bereit",
+    "degraded": "Die Plattform läuft eingeschränkt",
+    "open_plugin": "In der Plugin-Verwaltung ansehen",
+    "open_info": "Systemzustand ansehen",
+    "severity_error": "Fehler",
+    "severity_warning": "Warnung"
+  },
+  "security": {
+    "pin_title": "Freigaben (PIN)",
+    "pin_desc": "Zeitlich begrenzte Freigaben per PIN: Verfahren, Entsperren und Not-Aus.",
+    "pin_inactive": "Das Plugin ist installiert, aber nicht einstellbar (Status: {{status}}).",
+    "pin_open": "PIN-Einstellungen"
   }
 }
