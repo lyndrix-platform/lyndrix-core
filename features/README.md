@@ -13,6 +13,7 @@ and the feature doc may be removed (or marked as "shipped").
 
 | Doc | Topic | Status |
 |---|---|---|
+| [`service-host-migration.md`](./service-host-migration.md) | IaC Orchestrator erkennt Service-Umzug Host A → B (stabile service_id), migriert Docker-Daten (rsync), deployt auf B und fragt unter Wartung, ob alte Daten gelöscht werden | 💡 Idee |
 | [`step-ca-ui-plugin.md`](./step-ca-ui-plugin.md) | PKI plugin as a web UI for step-ca (certificates, expiry monitoring, revoke, entity registry) — none of the OSS UIs fit | 💡 Idea |
 | [`lyndrix-agent-framework.md`](./lyndrix-agent-framework.md) | Encrypted host agent (`lyndrix-agent`) + `agent-management` plugin — replaces plaintext docker-proxy/dockermon/docker-to-dns | 📐 Design |
 | [`rbac-security-k8s-audit.md`](./rbac-security-k8s-audit.md) | RBAC expansion (plugin roles + assignment API), security findings from the multi-agent audit (incl. critical superadmin escalation) & Kubernetes multi-pod readiness | 📐 Design / Audit |
