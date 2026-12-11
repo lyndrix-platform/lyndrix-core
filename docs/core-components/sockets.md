@@ -44,7 +44,7 @@ Mounted under `/api/socket` (`tags=["socket-management"]`):
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/socket/health?required_dirs=…` | optional | Mount health for the given comma-separated paths (Mount Guardian) |
+| `GET /api/socket/health?required_dirs=…` | `admin:read` | Mount health for the given comma-separated paths (Mount Guardian). Only the managed mounts (storage, security, logs, plugins) and what lies below them; other paths get 403. The report is keyed by the resolved path |
 | `GET /api/socket/providers` | optional | List all registered providers + which are available |
 | `GET /api/socket/docker/health` | optional | Docker daemon health |
 | `GET /api/socket/docker/mounts` | optional | Container mount mappings |

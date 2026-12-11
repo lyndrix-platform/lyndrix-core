@@ -273,8 +273,7 @@ def _api_key_scopes(key_id: int, username: str) -> Optional[frozenset]:
 
 def _api_key_id(request: Request) -> Optional[int]:
     """Id of the per-user API key this request presented (read-only lookup), if any."""
-    import hashlib as _hashlib
-
+    from core.components.auth.logic.api_key_service import hash_api_key
     from core.components.auth.logic.models import UserApiKey
     from core.components.database.logic.db_service import db_instance
 
@@ -283,7 +282,7 @@ def _api_key_id(request: Request) -> Optional[int]:
     presented = presented.strip()
     if not presented or db_instance.SessionLocal is None:
         return None
-    digest = _hashlib.sha256(presented.encode("utf-8")).hexdigest()
+    digest = hash_api_key(presented)
     with db_instance.SessionLocal() as s:
         rec = s.query(UserApiKey.id).filter(
             UserApiKey.hashed_key == digest, UserApiKey.revoked == False  # noqa: E712

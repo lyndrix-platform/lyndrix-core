@@ -5,6 +5,7 @@ import logging
 import re
 from pathlib import Path
 
+from core.safe_paths import resolve_within
 from core.theming.models import ThemeComponents, ThemePack, ThemeTokens
 
 log = logging.getLogger("Core:ThemeLoader")
@@ -17,9 +18,9 @@ _THEME_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 def load_theme_pack(base_dir: Path, theme_id: str) -> ThemePack:
     if not _THEME_ID_RE.match(theme_id):
         raise ValueError(f"Invalid theme_id: {theme_id!r}")
-    theme_dir = base_dir / theme_id
-    tokens_path = theme_dir / "tokens.json"
-    components_path = theme_dir / "components.json"
+    theme_dir = resolve_within(base_dir, theme_id)
+    tokens_path = resolve_within(theme_dir, "tokens.json")
+    components_path = resolve_within(theme_dir, "components.json")
 
     with tokens_path.open("r", encoding="utf-8") as f:
         tokens_data = json.load(f)

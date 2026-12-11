@@ -97,6 +97,14 @@ _CACHE_MAX_ENTRIES = 4096
 
 
 def _keyed_digest(*parts: str) -> bytes:
+    """Key of the in-memory verdict cache: HMAC-SHA256 under a random per-process key.
+
+    This is not password storage. Passwords are stored and verified with Argon2 (see
+    ``_BoundedVerifier``); the digest only lets a repeated, already-judged password find its
+    verdict without keeping the password itself, and it never leaves the process. A slow
+    password hash here would cost one Argon2-sized run per request and defeat the cache, whose
+    whole purpose is to avoid exactly that. (Code scanning's "weak password hashing" rule
+    cannot tell the two uses apart and is dismissed for this line as a false positive.)"""
     mac = hmac.new(_PROCESS_KEY, digestmod=hashlib.sha256)
     for part in parts:
         mac.update(part.encode("utf-8", "surrogatepass"))

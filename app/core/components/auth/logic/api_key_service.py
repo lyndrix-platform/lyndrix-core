@@ -81,7 +81,13 @@ class ApiKeyInfo:
     expiry: Optional[str] = None
 
 
-def _hash_key(raw: str) -> str:
+def hash_api_key(raw: str) -> str:
+    """Lookup digest of an API key (what ``hashed_key`` stores).
+
+    A fast SHA-256 is right here: the input is a 256-bit random token that this
+    service generated (``lyk_`` + ``secrets.token_urlsafe(32)``), not a password a
+    person chose, so there is nothing to brute-force and a slow KDF would only add
+    cost to every authenticated request."""
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -108,7 +114,7 @@ class ApiKeyService:
             username=username,
             label=(label or "API Key").strip()[:100],
             prefix=raw[:12],
-            hashed_key=_hash_key(raw),
+            hashed_key=hash_api_key(raw),
             scopes=sorted(set(scopes or [])),
             revoked=False,
             created_at=datetime.utcnow(),
@@ -163,7 +169,7 @@ class ApiKeyService:
         if db_instance.SessionLocal is None:
             return None
 
-        digest = _hash_key(raw_key)
+        digest = hash_api_key(raw_key)
         with db_instance.SessionLocal() as s:
             rec = (
                 s.query(UserApiKey)

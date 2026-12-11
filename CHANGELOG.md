@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The core is released as the image `ghcr.io/lyndrix-platform/lyndrix-core:<version>`; the version is
 `app/version.py` (a push to `main` builds the image and creates the tag `v<version>`).
 
+## [1.13.2] - 2026-12-11
+
+Fixes for everything GitHub code scanning (CodeQL) reported on `main`. No API change; the one behaviour
+change is listed first.
+
+### Security
+- **`GET /api/socket/health`** only inspects the platform's managed mounts (storage, security, logs,
+  plugins and what lies below them), like `POST /api/socket/repair` already did. Before, a caller with
+  `admin:read` could ask for existence, owner and permissions of any path of the host. Other paths are
+  answered with 403; the report is keyed by the resolved path.
+- **File paths from request values** (theme ids and asset names, per-user background images, the repair
+  target) are resolved in one helper, `core.safe_paths`, which refuses anything that leaves its base
+  directory, symlinks included. The checks that were spread over the call sites (a name pattern here, a
+  `..` test there) stay as a first line.
+- **Log masking** splits identifier names in one linear pass instead of a backtracking pattern, and the
+  pattern for credentials inside URLs starts at a fixed literal: no input can make masking run long.
+- Workflow `dev-checks.yml` declares `permissions: contents: read`.
+- API-key lookup digests have one helper (`hash_api_key`) instead of two copies; its docstring says why
+  a fast SHA-256 is the right primitive for a 256-bit random token.
+
 ## [1.13.1] - 2026-12-11
 
 ### Changed

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from core.api.security import ApiIdentity, require_permission
 from core.logger import get_logger
+from core.safe_paths import resolve_within
 from core.theming.loader import _THEME_ID_RE
 
 log = get_logger("Core:ThemesAPI")
@@ -95,7 +96,10 @@ async def get_theme_asset(theme_id: str, filename: str):
     if media_type is None:
         raise HTTPException(status_code=404, detail="Not found")
 
-    asset_path = _theme_dir(theme_id) / "assets" / filename
+    try:
+        asset_path = resolve_within(_theme_dir(theme_id), "assets", filename)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Not found")
     if not asset_path.is_file():
         raise HTTPException(status_code=404, detail="Not found")
 
@@ -139,8 +143,8 @@ async def get_theme_detail(
     if not theme_dir.exists():
         raise HTTPException(status_code=404, detail=f"Theme '{theme_id}' not found")
     try:
-        tokens = json.loads((theme_dir / "tokens.json").read_text())
-        components = json.loads((theme_dir / "components.json").read_text())
+        tokens = json.loads(resolve_within(theme_dir, "tokens.json").read_text())
+        components = json.loads(resolve_within(theme_dir, "components.json").read_text())
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to read theme files: {exc}")
     return {"status": "ok", "theme_id": theme_id, "tokens": tokens, "components": components}

@@ -9,6 +9,7 @@ from typing import Optional
 
 from config import settings
 from core.api import require_permission
+from core.safe_paths import resolve_within_any
 from ..logic.mount_guardian import (
     MountGuardian, REPAIR_MODES, REPAIR_MODES_SECRET, is_valid_owner,
 )
@@ -75,15 +76,28 @@ async def socket_health(
     status. Use POST /api/socket/repair (separate permission) to apply fixes.
 
     Query params:
-    - required_dirs: Comma-separated list of paths to verify
+    - required_dirs: Comma-separated list of paths to verify. Only the platform's
+      managed mounts (and what lies below them) can be inspected, as with repair;
+      anything else is answered with 403.
 
     Example: /api/socket/health?required_dirs=/data/storage/git_repos,/data/security
     """
-    try:
-        dirs_list = []
-        if required_dirs:
-            dirs_list = [d.strip() for d in required_dirs.split(",") if d.strip()]
+    dirs_list: list[str] = []
+    if required_dirs:
+        allowed_roots = _repair_allowlist()
+        for requested in (d.strip() for d in required_dirs.split(",") if d.strip()):
+            try:
+                inside = resolve_within_any(requested, allowed_roots)
+            except (OSError, ValueError):
+                raise HTTPException(status_code=422, detail="Invalid required_dirs entry")
+            if inside is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="required_dirs must be within an allowed managed mount",
+                )
+            dirs_list.append(str(inside))
 
+    try:
         guardian = get_mount_guardian()
         health = guardian.get_health_status(dirs_list)
 
@@ -209,12 +223,11 @@ async def repair_mount_permissions(
     from pathlib import Path
 
     try:
-        target = Path(request.target_dir).resolve()
+        target = resolve_within_any(request.target_dir, _repair_allowlist())
     except (OSError, ValueError):
         raise HTTPException(status_code=422, detail="Invalid target_dir")
 
-    allowed_roots = [Path(p).resolve() for p in _repair_allowlist()]
-    if not any(target == root or target.is_relative_to(root) for root in allowed_roots):
+    if target is None:
         raise HTTPException(
             status_code=403,
             detail="target_dir is not within an allowed managed mount",
