@@ -25,6 +25,9 @@ change is listed first.
   `..` test there) stay as a first line.
 - **Log masking** splits identifier names in one linear pass instead of a backtracking pattern, and the
   pattern for credentials inside URLs starts at a fixed literal: no input can make masking run long.
+- Consequence of the stricter path handling: a theme directory, `tokens.json` or `assets/` that is a symlink
+  leading out of the themes directory is no longer loaded (the default theme is used instead), and a
+  per-user background image that is such a symlink is ignored. Nothing in the platform creates them.
 - Workflow `dev-checks.yml` declares `permissions: contents: read`.
 - API-key lookup digests have one helper (`hash_api_key`) instead of two copies; its docstring says why
   a fast SHA-256 is the right primitive for a 256-bit random token.

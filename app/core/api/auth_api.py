@@ -70,7 +70,10 @@ def _find_bg_file(username: str, mode: str) -> Path | None:
     if user_dir is None or mode not in _BG_MODES:
         return None
     for ext in _BG_EXTS:
-        candidate = resolve_within(user_dir, f"{mode}{ext}")
+        try:
+            candidate = resolve_within(user_dir, f"{mode}{ext}")
+        except ValueError:  # a symlink pointing out of the user's directory: not an image of theirs
+            continue
         if candidate.is_file():
             return candidate
     return None
@@ -796,14 +799,20 @@ async def upload_my_background(
 
     # Remove any prior file for this mode with a different extension.
     for prior_ext in _BG_EXTS:
-        prior = resolve_within(user_dir, f"{mode}{prior_ext}")
+        try:
+            prior = resolve_within(user_dir, f"{mode}{prior_ext}")
+        except ValueError:
+            continue
         if prior_ext != ext and prior.exists():
             try:
                 prior.unlink()
             except OSError:
                 pass
 
-    target = resolve_within(user_dir, f"{mode}{ext}")
+    try:
+        target = resolve_within(user_dir, f"{mode}{ext}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid background target")
     target.write_bytes(data)
 
     log.info(f"AUTH API: background ({mode}) uploaded for '{identity.username}'.")

@@ -83,3 +83,15 @@ def test_health_refuses_the_whole_request_if_one_entry_is_outside(managed_dirs):
     with pytest.raises(HTTPException) as exc:
         _health(f"{storage},/etc")
     assert exc.value.status_code == 403
+
+
+def test_a_background_symlinked_out_of_the_user_dir_is_not_served(tmp_path, monkeypatch):
+    from core.api import auth_api
+
+    base = tmp_path / "user_backgrounds"
+    (base / "alice").mkdir(parents=True)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"x")
+    os.symlink(outside, base / "alice" / "dark.png")
+    monkeypatch.setattr(auth_api, "_user_backgrounds_base", lambda: base)
+    assert auth_api._find_bg_file("alice", "dark") is None
