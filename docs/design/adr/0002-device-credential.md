@@ -8,14 +8,19 @@
 * A background service in the app must answer sensor requests without a web session. The session token lives in the
   WebView's `localStorage`; native code cannot read it, and sessions expire (`LYNDRIX_SESSION_MAX_AGE_HOURS`,
   `session_policy`).
-* `UserApiKey` already provides: random token, SHA-256 hash only, revocation, owner-disabled handling, 503 on a key
-  store outage (`_try_user_api_key` in `app/core/api/security.py`), scopes applied before the superadmin bypass. The
+* `UserApiKey` already provides: random token, SHA-256 hash only, revocation, 503 on a key
+  store outage (`_try_user_api_key` in `app/core/api/security.py`), scopes applied before the superadmin bypass.
+  It does **not** provide an owner-disabled state: `User` has no such column and `verify()` only checks that the
+  owner exists. The
   `web-session` label prefix is a precedent for reserved key classes.
-* The table has no kind and no expiry column. Every plugin route carries `require_api_auth` and many check nothing
+* The table has no kind and no expiry column (a session's lifetime comes from the label). Every plugin route carries `require_api_auth` and many check nothing
   beyond authentication, so any valid user-key credential, even a narrowly scoped one, passes them.
 * Enrollment risk (security review H2): a stolen session could enroll a rogue device with a credential that never
-  expires. HTTP Basic is on by default (`LYNDRIX_API_BASIC_AUTH`).
-* Origin risk (H12): the app can switch backend origin at runtime (`BackendSwitcherPlugin`).
+  expires. Expiry therefore has to exist when device keys ship, not later. HTTP Basic is on by default (`LYNDRIX_API_BASIC_AUTH`).
+* Origin risk (H12, S2-C1): the app can switch backend origin at runtime (`BackendSwitcherPlugin.setServerUrl` is
+  callable from the loaded page), and a compromised page could then enroll the phone on another origin.
+* Rolling upgrade: an instance still on the previous core ignores a new `kind` column, so a device key there would be
+  an ordinary scoped key.
 
 ## Options considered
 
@@ -30,18 +35,30 @@
 Option 2.
 
 * A device is a `UserApiKey` row with `kind = device`, scope `device:self`, no session max age, referenced by
-  `devices.key_id`. Additive columns on `user_api_keys`: `kind` (NULL = ordinary key) and `device_id` (tags web
-  sessions created in the app). A reserved label prefix is the fallback if a column is not wanted.
+  `devices.key_id`. Additive columns on `user_api_keys`: `kind` (NULL = ordinary key), `device_id` (tags web
+  sessions created in the app) and **`expires_at`**. A reserved label prefix is the fallback for `kind` if a column
+  is not wanted. `expires_at` and its check in `api_key_service.verify()` ship in **core release A1**, with the
+  device keys (not later).
+* **Account state:** `users.disabled_at` (A1; disable/enable API). Sessions and keys of a disabled account are
+  refused. Agent accounts use the same state.
 * `authenticate_request` **refuses device-kind keys outside `/api/devices/self/*`** and those routes accept only
   device-kind keys. A device key never mints keys and never reaches plugin routes.
+* **Cluster version gate:** enrollment and `kind=device` keys are refused until every live instance reports a core
+  version >= A1 (device-bridge.md section 5.7). Mixed-version test on the HA bench.
+* Device keys are hidden from the users API key list; they are revoked through the devices API only, which also ends
+  the tagged web sessions.
 * Enrollment: only with a `web-session` identity of a human (not Basic, not a scoped or non-session key, not an
   agent or bot account) that logged in <= 10 min ago, confirmed by a one-time pairing code shown by the app's native
-  layer ([device-bridge.md](../device-bridge.md) section 6). Every enrollment notifies the user's other devices and
-  the bell. At most 5 devices per user (setting).
-* Lifetime: expires 90 days after the last heartbeat and when the user is disabled; rotation through
-  `POST /api/devices/self/rotate`.
-* App: key stored per backend origin and sent only to that origin; switching the origin suspends the bridge until
-  re-enrollment. Storage is an Android Keystore AES-GCM key plus an own encrypted file, excluded from backup
+  layer ([device-bridge.md](../device-bridge.md) section 6). `beginEnrollment()` needs a native confirmation that
+  shows the origin. The pairing code has 8 digits and is unique among open rows; open rows are capped per source
+  (small pool per source) and globally; `confirm` failures are counted per user and globally. Every enrollment
+  notifies the user's other devices and the bell. At most 5 devices per user (setting).
+* Lifetime: `expires_at` is 90 days after the last heartbeat (each heartbeat moves it forward); the key also fails
+  when the user's account is disabled. Rotation through `POST /api/devices/self/rotate` (also regenerates the push
+  key material).
+* App: key stored per backend origin and sent only to that origin. `setServerUrl` needs a native confirmation that
+  shows the new origin; switching the origin suspends the bridge until re-enrollment. Device-local grants are keyed
+  by `(origin, device_id)`, so a new enrollment starts with none. Storage is an Android Keystore AES-GCM key plus an own encrypted file, excluded from backup
   (`EncryptedSharedPreferences` is deprecated). Web sessions created inside the app are tagged with `device_id`, so
   revoking the device ends them.
 
@@ -50,7 +67,10 @@ Option 2.
 * Positive: no second credential system; revocation of a user, a session or a device uses the same code; the fence
   is one check in one function.
 * Negative: a change in `authenticate_request` and the key service (high-impact code, needs focused tests); schema
-  migration on `user_api_keys`.
+  migration on `user_api_keys` and `users`.
+* The mixed-version gap is closed by the cluster version gate for the rollout. It is not closed for a later rollback:
+  if an instance is rolled back below A1 while device keys exist, the fence is absent on it. The rollback procedure
+  suspends device keys first.
 * The pairing code does not stop an attacker who holds a fresh session and runs their own client; compensating
   controls are named in device-bridge.md section 6.
 
