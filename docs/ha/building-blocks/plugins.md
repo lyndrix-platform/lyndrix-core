@@ -97,5 +97,7 @@ placement* shows where every plugin runs and who holds its lease.
 - No leader verification before N instances download the same release (each instance verifies
   its own install and auto-reverts on failure).
 - `LYNDRIX_PLUGIN_ARTIFACTS=image` (report-only mode) is not implemented.
-- Orchestrator jobs are not yet tagged with an owner instance; a runner restart resumes or fails
-  its own jobs exactly as today.
+- Orchestrator jobs carry their owner instance, its incarnation and a claim token. A runner that
+  comes back finds its writes fenced by the claim token; an orphan sweep, running under a lease on a
+  control-plane instance, fails the jobs of a lost runner (`runner_lost`) and bounds every job by a
+  maximum runtime. Nothing is re-run automatically.
