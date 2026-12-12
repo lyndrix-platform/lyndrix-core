@@ -180,7 +180,8 @@ New permissions (names indicative): `device:request` (consumers), `device:manage
   including delegated agent identities (`actor = agent:<id>`, `on_behalf_of = user:<name>`). HTTP callers always send
   their own `reply_pub` and unseal themselves; the core never holds a private key for them.
 * **Agent path:** the core publishes the tools `device_request` (returns `pending {request_id}`) and
-  `device_request_status` (the model polls it, as it does `secret_status`) in its own descriptor list
+  `device_request_status` (the model polls it, as it does `secret_status`) in its own descriptor list; with the
+  core's tool prefix their global names are `lyndrix_device_request` and `lyndrix_device_request_status`
   ([ADR-0011](adr/0011-tool-registry.md)). The tool broker is an HTTP caller: it uses one key pair per device tool
   call and keeps the private key in the worker's memory, keyed by `request_id`, for the request TTL. If the run moved
   to another worker meanwhile, the result is lost and the agent asks again (rare, stated).
