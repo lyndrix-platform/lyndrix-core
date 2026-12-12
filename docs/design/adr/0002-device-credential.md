@@ -1,6 +1,9 @@
 # ADR-0002: The device credential is a `UserApiKey` of reserved kind `device`
 
-* **Status:** accepted (supervisor decision within the design)
+> Revision 3 — owner decisions of the first decision round applied; under review.
+
+* **Status:** accepted (supervisor decision within the design); amended in revision 3 (second key per device:
+  the user-presence key; device accounts)
 * **Date:** 2026-12-12
 
 ## Context
@@ -64,6 +67,33 @@ Option 2.
   (`EncryptedSharedPreferences` is deprecated). Web sessions created inside the app are tagged with `device_id`, so
   revoking the device ends them.
 
+## Amendment (revision 3): two keys per device
+
+Owner decision D-6 asks for approvals on the phone through the Android keystore with screen lock or fingerprint,
+bound to the account signed in on the device. From A2 a device can therefore hold **two keys with different jobs**:
+
+| | Device credential (this ADR) | User-presence key ([ADR-0014](0014-user-presence-confirmation.md)) |
+|---|---|---|
+| Form | bearer token, a `UserApiKey` row of kind `device`; the server stores its hash | asymmetric key pair created in the Android Keystore; the server stores the public key (`devices.presence_pub`) |
+| Use | authenticates HTTP requests to `/api/devices/self/*` | never authenticates a request; only signs statements for single-use challenges |
+| User involvement | none: background work (heartbeat, wakes, `auto` answers, periodic reports) must run without the user | every use needs a user authentication (biometric or device credential), enforced by the keystore |
+| Lifetime | `expires_at` 90 days after the last heartbeat; rotated by `/self/rotate` | until replaced, removed, the device revoked or the platform invalidates it (screen lock removed) |
+| Proves | "this enrolled app instance" | "the person who can unlock this device confirmed this statement now" |
+
+**Why separate.** One key cannot have both properties: a credential that requires a user authentication for every
+use cannot serve background work, and a credential that works without the user proves nothing about the user. A
+bearer token compared by hash also cannot produce a signature over a specific approval. Keeping them apart also
+limits damage: whoever extracts the device credential (for example from a rooted phone's storage) can call the
+device routes but cannot approve anything, and the presence key's private part does not leave the keystore. Both
+keys belong to `(origin, device_id)` and to the account the device is enrolled for; revoking the device removes both;
+rotating the device credential leaves the presence key unchanged. Registering or replacing a presence key needs the
+device credential, a native confirmation screen and a proof signed with the new key after a user authentication, and
+it notifies the user's other devices and the bell, like an enrollment.
+
+**Device accounts (release B, owner decision D-18).** `users.kind = device` names the account a shared device is
+enrolled for, with a human owner. Such a device is enrolled by its owner (`enroll/confirm` with `for_account`), holds a
+device credential like any device, and registers no presence key (device-bridge.md section 6).
+
 ## Consequences
 
 * Positive: no second credential system; revocation of a user, a session or a device uses the same code; the fence
@@ -91,6 +121,8 @@ Option 2.
 * Agent keys need a different fence than the device fence.
 * The key table grows hot enough to separate device keys physically.
 * The platform adds mutual-TLS or hardware-attested keys.
+* Key attestation for presence keys becomes enforceable on every supported phone (then enforce it, and consider
+  moving the device credential into a hardware-bound key as well).
 
 ## Links
 

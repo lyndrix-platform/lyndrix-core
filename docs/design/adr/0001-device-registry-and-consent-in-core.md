@@ -1,6 +1,9 @@
 # ADR-0001: Device registry and consent live in the core, minimal
 
-* **Status:** accepted (supervisor decision within the design)
+> Revision 3 — owner decisions of the first decision round applied; under review.
+
+* **Status:** accepted (supervisor decision within the design); amended in revision 3 (required grants, periodic
+  reports, guardians, presence keys)
 * **Date:** 2026-12-12
 
 ## Context
@@ -55,7 +58,40 @@ module-level facade). Events: the local `device:wake_needed {device_id, hint}`, 
 `ctx.register_push_provider(provider_id)` only tells the core that a provider exists.
 
 Not in the core: inbox (push content refers to the notification store), `PushTransport` ABC (the plugin handles the
-local event), scheduled mode, sensor schemas, voice, value cache.
+local event), scheduling of reports, sensor schemas, voice, approval logic, value cache (see the amendment for the one
+sealed latest report per subscription).
+
+## Amendment (revision 3)
+
+The owner's answers D-1, D-3, D-4, D-5 and D-6 add four kinds of state to the same component, all in **A2**
+([device-bridge.md](../device-bridge.md) sections 5, 7 and 8). Each is consent state, registry state or the
+request/response channel; none is product logic:
+
+* **Required grants (D-3).** `device_grant_requirements` (admin-created: capability, actor, mode, optional interval,
+  audience, enforcement `app_locked` or `sign_in_blocked`, grace, reason), `device_requirement_states`
+  (device-reported `open`/`met`/`declined` with a server-written `due_at`) and `device_requirement_exemptions`
+  (audited). The server still switches nothing on: the person confirms each requirement on a native screen. The core
+  owns this because enforcement sits in `authenticate_request` (device-tagged sessions) and in the device-key fence,
+  which only the core controls. Unknown state counts as unmet once due (fail closed).
+* **Visibility (D-1).** `device_guardians` and `device_guardian_delegations` feed the device-owner predicate: values
+  of an adult flow only through a grant that person confirmed on the device, admins included; a child's guardian is
+  activated on the child's device; a delegated reader is served only after the child's device has shown the
+  delegation.
+* **Periodic reports (D-4, D-5).** `auto` is allowed for every capability. A consumer with an `auto` grant holds a
+  subscription (`device_subscriptions`); the device learns its subscriptions from the heartbeat answer, checks each
+  against its local grant and seals one report per subscription to the subscriber's durable public key. **What the
+  core stores: one latest sealed value per subscription (`device_reports`), overwritten by the next report and
+  deleted at `expires_at` (2 × the interval); no history.** The core cannot read it and does no scheduling: the
+  device wakes itself. Interval floor `DEVICE_REPORT_MIN_INTERVAL_MINUTES` (15, the platform's periodic-work floor)
+  and the operator switch `DEVICE_PERIODIC_REPORTS_ENABLED` (default off) are core settings. A consumer that keeps
+  history declares it (`retention` in its capability declaration).
+* **Presence keys (D-6).** `devices.presence_*` and `device_presence_challenges`, with the facades
+  `presence_challenge` and `verify_presence` ([ADR-0014](0014-user-presence-confirmation.md)). Key material a device
+  registers for its account belongs to the registry; plugins consume only a verdict.
+
+The capability declaration gains `retention` and `required_for`. Admin actions not tied to one device are recorded
+in `device_admin_audit`. The cluster version gate also covers the A2 additions, and the rollback procedure gains a
+step for rollbacks below A2 (device-bridge.md section 5.7).
 
 ## Consequences
 
@@ -65,6 +101,8 @@ local event), scheduled mode, sensor schemas, voice, value cache.
   test; bus gets prefix matching for sensitive topics. The component ships in two core releases, so the `device-bridge`
   plugin declares `min_core_version` per increment (A1 for I1, A2 for I2).
 * The capability flag table is one more core table, in exchange for a consistent index across instances.
+* Revision 3: nine more A2 tables and a few columns and settings; one more check in `authenticate_request`; one
+  more leader purge (expired reports). The core still holds no readable sensor value.
 * Transports can change without a core release (FCM later is a plugin).
 
 ## Security notes
@@ -75,13 +113,18 @@ local event), scheduled mode, sensor schemas, voice, value cache.
 * Consent for medium/high capabilities is device-local and keyed by `(origin, device_id)`; the core can only switch
   off. A backend that is compromised as a whole can still use grants that exist on its own origin in `auto` mode
   (device-bridge.md section 7.2, stated residual).
-* Medium and high capabilities are refused for `on_behalf_of = none`.
+* Medium and high capabilities are refused for `on_behalf_of = none`, for requests and subscriptions.
+* Revision 3 residuals (device-bridge.md section 7): with `auto` allowed for every capability, a compromised backend
+  can also create subscriptions on its own origin and receive reports at the interval the person set; required-grant
+  state is reported by the app and can be claimed by a modified app ("claimed, not delivering" in the requirement
+  view); requirement enforcement does not cover browser sessions on other machines in v1.
 
 ## Revisit triggers
 
 * A second consumer needs a core-level transport abstraction.
 * Plugin versioning makes a plugin-owned consent state clearly safer than a core-owned one.
 * The core table count or purge load becomes a problem in cluster mode.
+* A consumer needs report history in the core (today: not allowed; the consumer keeps and declares it).
 
 ## Links
 
