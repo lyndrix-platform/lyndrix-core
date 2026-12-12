@@ -375,3 +375,7 @@ phase (doze, background location, permission denial, revoke, offline, ntfy down)
 | One phone instance vs pool | one configured instance first, ticket-validated pool later |
 | Assistant role in P4 | implemented capability-gated; if real-device tests show the role cannot be offered reliably, ship a launcher shortcut instead |
 | Retention of audit | 90 days, configurable |
+
+## 14. Part 2
+
+The AI-Assistant plugin as a full chat platform (workspaces, tool platform, secret references, code environments, migration content) continues in [Assistant Platform](assistant-platform.md).
