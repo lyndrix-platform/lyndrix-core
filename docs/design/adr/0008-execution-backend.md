@@ -1,8 +1,8 @@
 # ADR-0008: One execution backend – containers on the runner's Docker host first
 
-> Design proposal, revision 2.1. Reviewed, not implemented.
+> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
 
-**Status:** accepted (supervisor decision within design revision 2)
+**Status:** accepted (supervisor decision within design revision 2; revised in 2.2)
 **Date:** 2026-12-12
 
 ## Context
@@ -69,7 +69,11 @@ Option 3.
   latency; cold start ≤ N s, N measured in I3c.
 * **One trust zone per container, bridge included.** The runner worker is the boundary: it takes the run id
   from the channel it opened to the container it started, proves the bridge with an HMAC challenge over a
-  per-run token (never sends the token), and treats every bridge event as untrusted data.
+  per-run token (never sends the token), and treats every bridge event as untrusted data. The bridge channel
+  runs over the container engine's attach/exec stream or a Unix socket on a per-run tmpfs mount; the bridge
+  listens on no network interface, the core never joins an agent network, and the egress proxy is the only peer
+  on an agent network. From I3c the bridge runs as PID 1, non-dumpable, and its token file is removed after
+  start.
 * **Permission mode.** Runs use the SDK's `default` permission mode with explicit allow/deny rules; no mode
   that auto-approves the built-in tools a profile gates (no `bypassPermissions`, no `acceptEdits` where file
   edits are gated). Enforcement of built-in tools inside the container is convenience; the container and
@@ -84,8 +88,8 @@ Option 3.
   credentialed routes; resolution pinned per request and refused for loopback, link-local, private,
   unique-local and cluster ranges and an operator deny-list that always contains the platform's own API,
   secret store, database, push server and container-host addresses (also for CONNECT). Model route: only the
-  messages and token-count endpoints, allowed-model list per profile, spend reserved from `max_tokens`
-  before forwarding and settled afterwards, a broken stream charged the reservation.
+  messages and token-count endpoints, allowed-model list per profile, spend reserved from `max_tokens` plus an
+  input estimate (request size ÷ 3 bytes per token, or the token-count endpoint) before forwarding and settled afterwards, a broken stream charged the reservation.
 * The core never gets pod-create rights. On runner hosts it does hold the container-engine socket, which is
   root-equivalent on that host; any installed plugin can ask the core to start containers (plugins are
   trusted code).

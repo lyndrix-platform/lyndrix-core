@@ -1,6 +1,6 @@
 # ADR-0004: Principal model – core-derived actor and in-process act-as handles
 
-* **Status:** accepted (supervisor decision within the design, revision 2.1; session marker in core release A1,
+* **Status:** accepted (supervisor decision within the design, revision 2.2; session marker in core release A1,
   delegated identity and act-as handles in core release B)
 * **Date:** 2026-12-12
 
@@ -60,16 +60,22 @@ human-ness is opt-in per route.
 Option 4, exactly as normative in [security-model.md §2](../security-model.md#2-principal-model):
 
 * Principals `user:<name>`, `agent:<id>`, `plugin:<id>`, `device:<id>` (the last only on
-  `/api/devices/self/*`).
+  `/api/devices/self/*`). This prefixed notation is used only in audit rows and grant actor ids. Agent accounts
+  have the username `agent-<profile-id>`; from release B human usernames may not contain `:` or start with
+  `agent-` (existing accounts checked at the migration).
 * The actor is derived by the core: ctx-bound facades (`ctx.devices`, `ctx.secrets`, `ctx.service_accounts`)
   stamp `plugin:<own id>`; HTTP uses the authenticated `ApiIdentity`. No module-level facades for these surfaces.
 * `ApiIdentity` gains `is_session` and `issued_at` (release A1) and `on_behalf_of`, `via_agent` and the helper
   `subject = on_behalf_of or username` (release B).
-* For a delegated call: `username` = the agent account; `on_behalf_of` = `user:<name>` or `None`;
+* For a delegated call: `username` = the agent account; `on_behalf_of` = the human's bare username or `None`;
+  `method = "act_as"`;
   `via_agent = true`; `key_scopes` always non-empty (so `is_scoped` is true); `is_superadmin` false. Accounts of
   kind `agent` never carry the superadmin flag.
 * The delegated credential is an **act-as handle**: an opaque random value in a process-local map, single use,
-  TTL ≤ the call timeout, resolved by `authenticate_request`; minted only through
+  TTL ≤ the call timeout, resolved by `authenticate_request`. Single use means one HTTP request: the core resolves
+  it once and caches the identity on `request.state`, so a route that authenticates twice in one request works; a
+  tool with several requests mints one handle per request. The handle is accepted only from the in-process ASGI
+  client (a scope marker a network request cannot set) and is never logged, the header included. It is minted only through
   `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` by the plugin that owns the account; it never
   leaves the process. No token table, no purge job, no mint row; no root secret; nothing is derived.
 * `allows(p)` = `p ∈ scopes ∧ agent has p ∧ (on_behalf_of is None ∨ user has p)`; no superadmin bypass.

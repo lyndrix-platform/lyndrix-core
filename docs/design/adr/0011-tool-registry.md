@@ -1,14 +1,14 @@
 # ADR-0011: Tool registry – plugin descriptors, core index, broker as the only path
 
-> Design proposal, revision 2.1. Reviewed, not implemented.
+> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
 
-**Status:** accepted (supervisor decision within design revision 2)
+**Status:** accepted (supervisor decision within design revision 2; revised in 2.2)
 **Date:** 2026-12-12
 
 ## Context
 
 * The AI-Assistant plugin's MCP endpoint has a hard-coded catalog of 17 read and 3 write tools; write tools
-  default to `dry_run: true`; each tool calls one REST route in process with the caller's own credential
+  default to `dry_run: true`; the tools call REST routes in process with the caller's own credential
   (plugin `app/logic/mcp/catalog.py`, `app/logic/mcp/backend.py`, `docs/mcp.md`). Up to 500 characters of a
   route's `detail` are handed to the caller (`_DETAIL_MAX_CHARS`). Every new plugin tool is a change in the
   assistant repository.
@@ -47,27 +47,37 @@ Option 3.
   version, status, tool_prefix, tools_url}`; the core stores no descriptor and knows no plugin. **The core
   publishes its own descriptor list** through the same index (entry `core`, prefix `lyndrix`): readiness,
   health, cluster, plugin list, AI plugin index and guide, plugin operations, plugin upgrade,
-  `device_request`, `device_request_status`.
-* **Global tool name** = `<tool_prefix>_<name>`; the broker refuses a second publisher of a prefix.
+  `device_request`, `device_request_status`. The surface ships in release B and stays unused until I4; I4 needs
+  no further core release. The two device tools are published by the first core release that contains A2 and
+  this surface. The plugin upgrade and plugin operations descriptors are `destructive` and never offered to
+  `none`, voice or gateway profiles.
+* **Global tool name** = `<tool_prefix>_<name>`. Prefixes are reserved (`lyndrix` for the core, `assistant` for
+  the AI-Assistant plugin, which publishes `assistant_secret_request`, `assistant_secret_status` and
+  `assistant_approval_status`) and unique: on a conflict the broker refuses both publishers and alerts.
 * **Validation by the broker.** The index validates only the manifest fields; the broker validates every
   descriptor and refuses invalid ones (fail closed).
 * Descriptor fields: `name`, `description` (≤ 500 chars, plain text, shown as untrusted documentation),
   `input_schema` (closed JSON Schema subset; arguments may be marked `secret_sink`), `route.method`,
   `route.path` (relative; under the publisher's own prefix; for the core an explicit allow-list in code),
-  `permission` (**mandatory**), `subject` (`agent` default, or `on_behalf_of`), `risk`, `dry_run`,
+  `permission` (**mandatory**, a non-empty list of permissions; the broker checks every entry for user and
+  agent, and the act-as scopes equal the list), `subject` (`agent` default, or `on_behalf_of`), `risk`, `dry_run`,
   `gateway_approvable`, `elevation`, `sensitivity`, `result_max_bytes`.
 * **A tool is one route.** Preview logic and result shaping live in the owning route (`?dry_run=true`
   echoing `dry_run: true`; an agent-facing route where the normal response is too large). The broker has no
-  local dry-run mode. The three known cases (plugin upgrade preview, job logs, plugin list) are decided per
-  tool in I4.
+  local dry-run mode. Seven of today's 20 tools are not one route (`lyndrix_plugins`, `iac_jobs`,
+  `iac_job_logs`, `monitoring_status`, `lyndrix_plugin_operations`, `lyndrix_plugin_guide`,
+  `lyndrix_plugin_upgrade`); each is decided per tool in I4. Until I4 (I3a, I3b) the broker runs today's
+  catalog `Tool` classes as code, with permissions from a mapping table reviewed in I3a; a tool without a
+  mapping is not offered, and write tools are forced to `dry_run: true` until `ai_approvals` exists (I3b).
 * Risk floor by method (`GET` = read, `POST`/`PUT`/`PATCH` ≥ write, `DELETE` ≥ destructive); plugin and
   operator may only raise.
-* **Approval binding** `approval_hash = SHA-256(JCS(RFC 8785){run_id, actor, on_behalf_of, workspace_id,
+* **Approval binding** `approval_hash = SHA-256(JCS(RFC 8785){run_id | caller_key_id, actor, on_behalf_of, workspace_id,
   plugin_id, tool, plugin_version, method, path_template, args, secret_ref_names})`, computed over the
   schema-validated arguments, which are the bytes the route receives. States `pending → approved | denied |
   expired`, `approved → consumed`. Decision `UPDATE … WHERE id=? AND state='pending' AND approval_hash=? AND
   expires_utc > now`; consumption `UPDATE … SET state='consumed' WHERE id=? AND run_id=? AND
-  approval_hash=? AND state='approved'` (definitions in security-model.md section 6). 10 min expiry, first
+  approval_hash=? AND state='approved'` (`caller_key_id=?` instead of `run_id=?` for an MCP caller; exactly one
+  of the two columns is set) (definitions in security-model.md section 6). 10 min expiry, first
   decision wins. Kind `builtin` for built-in SDK tools (tool name + canonical input, no plugin version).
 * Approvers: authenticated Lyndrix users holding the right; app-push approvals open the web view and post
   with the web session; mapped gateway identities only for `write` tools flagged `gateway_approvable`,
@@ -76,7 +86,7 @@ Option 3.
   workspace), never for `none`, expiring after ≤ 30 days, listed and revocable.
 * The broker calls the route in process, in the same process as the route, with an **act-as handle**
   minted by the core (`ctx.service_accounts.act_as(agent, on_behalf_of, scopes)`, process-local, single
-  use, TTL ≤ call timeout; no token rows). The route sees `username` = the agent account, `on_behalf_of`,
+  use per HTTP request, accepted only from the in-process client, TTL ≤ call timeout; no token rows). The route sees `username` = the agent account, `on_behalf_of`,
   `via_agent`; `identity.subject` only where the descriptor says `subject: on_behalf_of`. A 503 `remote`
   answer → tool unavailable on this instance, fail closed. Error `detail` scrubbed, none on 5xx.
 * The agent reaches Lyndrix only through the broker: the in-container bridge exposes the registered tools
@@ -85,12 +95,18 @@ Option 3.
   equals a tool call of the same run.
 * **Plugins without descriptors are not callable.** External systems are reached through an external tool
   connector plugin (I4b), whose tools default to risk `write`.
-* **Generated MCP endpoint, two caller classes.** Existing clients (keys registered as legacy at the I4
-  migration): contract frozen until H6 (the 20 names, arguments, `dry_run` defaults, immediate answers),
-  calls through the broker for path confinement and audit without approval pause; accepted risk that ends
-  at H6. New clients: key scoped to `plugin:lyndrix.plugin.ai_assistant:mcp` only, with `expires_at`,
-  preferably an agent service account with a fixed owner; write tools return `approval_pending
-  {approval_id}` and a status tool reports the outcome. An MCP client is an agent-controlled process.
+* **Generated MCP endpoint, two caller classes.** Existing clients are the keys created before the I4
+  deployment and registered once at the I4 migration; no key can be added later. Their contract is frozen
+  until H6 (the 20 names, arguments, `dry_run` defaults, immediate answers); their routes are called with the
+  caller's own credential, through the broker's confinement and audit, without approval pause. Each listed key
+  gets `expires_at` = the planned H6 date; an extension is an audited admin action. The broker forces
+  `dry_run: true` on plugin upgrade unless H0 shows real use (owner decision D-29). Accepted risk that ends at
+  H6. New clients **must** use an endpoint key (reserved kind `endpoint`, path prefix of the MCP endpoint) of an
+  agent account with a fixed owner, scoped to `plugin:lyndrix.plugin.ai_assistant:mcp` only, with
+  `expires_at`; a human's key is refused. Their write tools return `approval_pending {approval_id}`; the
+  approval carries `caller_key_id`; the broker executes the call on the instance that records the decision;
+  the client polls `assistant_approval_status` and never re-issues the call. Device tools are not offered to
+  external MCP clients in v1. An MCP client is an agent-controlled process.
 
 ## Consequences
 
@@ -99,7 +115,7 @@ Option 3.
 * Negative: every plugin that wants to be usable by the assistant must publish descriptors; the I4 adopters
   (core, orchestrator, monitoring, ITSM, entity registry) carry the existing 20 names. The docker manager
   has none of them and adopts later with new tools.
-* Negative: three existing tools move preview or shaping logic into their owning routes.
+* Negative: up to seven existing tools move preview, branching or shaping logic into their owning routes.
 * Negative: two more core manifest fields and a core descriptor list (release B).
 * Negative: existing MCP clients keep a key in an agent process until H6 (stated, accepted).
 
@@ -109,8 +125,9 @@ Option 3.
 * The broker refuses descriptors without `permission`, checks the user right and the agent right up front,
   and adds approval, elevation, secret substitution, scrubbing and audit. Because many routes check only
   authentication, the adopter review tests per descriptor that a delegated identity without the permission
-  gets 403 **from the route itself**; a tool is offered only after that test passed.
-* An approval binds run, principal, workspace, plugin version and route; it cannot be consumed by another
+  gets 403 **from the route itself**; a tool is offered only after that test passed (from I4; in I3a the
+  mapping table of assistant-platform.md §5.1 and the broker's up-front check apply).
+* An approval binds run (or, for an MCP caller, the caller's key), principal, workspace, plugin version and route; it cannot be consumed by another
   run.
 * Elevation `pin` tools are not offered while PIN elevation is not in use.
 

@@ -39,12 +39,14 @@ Option 2.
   sessions created in the app) and **`expires_at`**. A reserved label prefix is the fallback for `kind` if a column
   is not wanted. `expires_at` and its check in `api_key_service.verify()` ship in **core release A1**, with the
   device keys (not later).
-* **Account state:** `users.disabled_at` (A1; disable/enable API). Sessions and keys of a disabled account are
-  refused. Agent accounts use the same state.
+* **Account state:** `users.disabled_at` (A1; disable/enable API). A disabled account is refused at `verify()`,
+  HTTP Basic (`verify_local_login`), external-directory login (LDAP/OIDC) and the UI storage session. Agent
+  accounts use the same state.
 * `authenticate_request` **refuses device-kind keys outside `/api/devices/self/*`** and those routes accept only
   device-kind keys. A device key never mints keys and never reaches plugin routes.
 * **Cluster version gate:** enrollment and `kind=device` keys are refused until every live instance reports a core
-  version >= A1 (device-bridge.md section 5.7). Mixed-version test on the HA bench.
+  version >= A1 (device-bridge.md section 5.7); "live" = state not `dead`, a NULL `core_version` counts as below
+  every release. Mixed-version test on the HA bench.
 * Device keys are hidden from the users API key list; they are revoked through the devices API only, which also ends
   the tagged web sessions.
 * Enrollment: only with a `web-session` identity of a human (not Basic, not a scoped or non-session key, not an
@@ -68,9 +70,12 @@ Option 2.
   is one check in one function.
 * Negative: a change in `authenticate_request` and the key service (high-impact code, needs focused tests); schema
   migration on `user_api_keys` and `users`.
-* The mixed-version gap is closed by the cluster version gate for the rollout. It is not closed for a later rollback:
-  if an instance is rolled back below A1 while device keys exist, the fence is absent on it. The rollback procedure
-  suspends device keys first.
+* The mixed-version gap is closed by the cluster version gate for the rollout. It is not closed for a later rollback
+  or for an instance that (re)joins on an old image: below A1 an instance ignores `kind`, `expires_at` and
+  `disabled_at`, so device keys are ordinary scoped keys, expired keys work again and disabled accounts can log in.
+  The rollback procedure therefore suspends device keys and revokes the sessions and keys of every disabled account
+  and every expired key before any instance runs below A1 (device-bridge.md section 5.7). During a forward rollout,
+  a disable takes full effect once every instance runs A1.
 * The pairing code does not stop an attacker who holds a fresh session and runs their own client; compensating
   controls are named in device-bridge.md section 6.
 

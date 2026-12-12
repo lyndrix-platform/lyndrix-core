@@ -1,14 +1,14 @@
 # ADR-0009: Integration of the external agent (Hermes) into the AI-Assistant plugin
 
 * **Status:** proposed – owner decision after H0 (owner decision D-7)
-* **Date:** 2026-12-12 (revision 2.1)
+* **Date:** 2026-12-12 (revision 2.2)
 
 ## Context
 
 * Requirement (assignment part 3): integrate the external agent **natively into the plugin, not through an
   API**, replace its container **completely**, build on the existing AI-Assistant plugin and **invent nothing
   parallel**. Until the cut-over the container stays live and unchanged.
-* Upstream facts (public repository and documentation, analysis 03):
+* Upstream facts (public repository and documentation, see Links):
   * License MIT, with one addendum (forks must not reuse the upstream Google OAuth client id). No CLA found.
   * It is an **application, not a library**: upstream states it publishes no supported wheel or sdist for
     `requirements.txt` installs, that internal paths are not API, and recommends cloning plus its own
@@ -24,12 +24,11 @@
   * Upstream supports several model providers; the plugin's runtime supports one.
   * Release cadence is very high (daily canaries; stable 1.0.x in December 2026).
 * The AI-Assistant plugin already has an agent loop (Claude Agent SDK in the runner), sessions persisted in
-  `ai_sessions`/`ai_messages`, approvals with a policy engine, SSE and an MCP endpoint (analysis 02 §A).
-* Reported in use on the external agent (operator notes, analysis 02 §C and 03 §4; to be confirmed by H0): an
-  OpenAI-compatible endpoint used by the voice pipeline, a conversational chat-messenger bot, one documented
-  scheduled job, small memory files plus the external memory service on some profiles, shell tools in at least
-  one profile, and tools that reach systems outside Lyndrix (home automation and similar). A skill inventory does
-  not exist.
+  `ai_sessions`/`ai_messages`, approvals with a policy engine, SSE and an MCP endpoint.
+* Hypotheses that the inventory H0 establishes or refutes: a deployment of the external agent may use an
+  OpenAI-compatible endpoint (for example from a voice pipeline), a conversational chat-messenger bot, scheduled
+  jobs, small memory files plus the external memory service, shell tools in some profiles, and tools that reach
+  systems outside Lyndrix (home automation and similar). Which skills exist is not known before H0.
 * The inventory H0 runs at the start of the program, in parallel with G0 (D-25), so this decision can shape I11
   and H1 and, if needed, the workload kinds of [ADR-0008](0008-execution-backend.md).
 
@@ -84,6 +83,7 @@ references it. Evidence comes from the H0 inventory ([assistant-agents.md §5.4]
 | External tools in use | external tools called (names, counts) | every external tool used weekly is an MCP server or REST API the external tool connector (I4b) can reach | one or more external tools used weekly that the connector cannot reach |
 | Model/provider | model and auth mode per profile | every profile runs on, or can move to, a supported model (D-23) | a profile used weekly needs another provider's feature with no supported equivalent |
 | Voice latency | p50/p95 per turn on the current path | the plugin endpoint's p95 in shadow (H3) is within the current p95 + 0.5 s | only the upstream path meets that budget |
+| Resources | CPU and memory per profile under load (H0); worker figures under option B measured in H0 | the per-run limits of [assistant-platform.md §4.3](../assistant-platform.md#43-execution-backend) (chat 1 CPU / 1 GiB, task and coding 2 CPU / 4 GiB) cover the observed load | a profile used weekly needs more than those limits and cannot be split |
 | Effort | building blocks still missing after I11 | ≤ 2 increments | > 2 increments |
 
 The owner weighs the rows. A row that favours B is a reason to consider B as a time-boxed bridge, not an

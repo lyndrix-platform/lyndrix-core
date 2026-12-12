@@ -1,6 +1,7 @@
 # Assistant Platform, part 3: secret delivery, agent identity, the external agent, cut-over
 
-> **Status: design proposal, revision 2.1 – second review applied, verification pending. Not implemented.**
+> **Status: design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker;
+> implementation starts after the owner's approval. Not implemented.**
 > Written 2026-12-12 against lyndrix-core `origin/main` `f2d9d01` (API 1.15) and the AI-Assistant plugin
 > `origin/main` `574a52e` (0.5.1). Parts: [device-bridge.md](device-bridge.md) (part 1),
 > [assistant-platform.md](assistant-platform.md) (part 2), this document (part 3). Cross-cutting rules:
@@ -23,7 +24,7 @@ Principles:
    app and other plugins use it with the same rights model.
 3. **The API is usable by agents** – through the tool broker with a delegated identity (an in-process act-as
    handle, [security-model.md §2](security-model.md#2-principal-model)), never with a standing key in the agent's
-   process.
+   process; an external MCP client holds only a path-fenced endpoint key of an agent account.
 4. **The external agent stays live and unchanged until cut-over**: its container, configuration and deployment
    repository are not changed by this program. Reading its use happens only in the H0 inventory, on the owner's
    explicit order and by the method the owner picks (section 5.4); one of those methods reads the agent's data
@@ -49,7 +50,7 @@ Principles:
 ### 3.1 Flow A: an agent asks, a human answers in a popup
 
 ```
-agent ── tool call secret_request{name, fields, purpose, proposed_uses, proposed_scope} ──► control plane (broker)
+agent ── tool call assistant_secret_request{name, fields, purpose, proposed_uses, proposed_scope} ──► control plane
 control plane ── INSERT ai_secret_requests (pending, with the run's channel and on_behalf_of) ──► shared DB
 control plane ── ctx.notify(endpoint "secret_request") ──► bell / SSE; push if a push adapter is bound
 human (web or app, own web session) ── GET /secret-requests/{id} ──► popup rendered from the record
@@ -57,12 +58,12 @@ human ── POST /secret-requests/{id}/fulfil (values, allowed_uses, disclose_t
 plugin ── ctx.secrets.write(agents/<agent-id>/secrets/<name> or workspaces/<workspace-id>/secrets/<name>, CAS) ──► Vault
 plugin ── conditional UPDATE state pending → fulfilled ──► shared DB, audit row
 agent ◄── tool result {state: "fulfilled", ref: "secret://agent/<name>" or "secret://workspace/<name>"}
-          (on its next secret_status call or run event)
+          (on its next assistant_secret_status call or run event)
 ```
 
 Step by step:
 
-1. The agent calls the tool `secret_request`. It only creates a request record; the human's answer in the popup
+1. The agent calls the tool `assistant_secret_request`. It only creates a request record; the human's answer in the popup
    is the gate, so the call itself needs no approval, also with `on_behalf_of = none` (such requests are marked,
    see the hardening table). Quotas apply. The control plane validates the request, enforces the quotas and
    creates the record. The agent receives `{request_id, state: "pending"}`.
@@ -84,7 +85,7 @@ Step by step:
 
 | Scope | Stored under | Usable by | Who may fulfil |
 |---|---|---|---|
-| `agent` | `…/agents/<agent-id>/secrets/<name>` | runs of that profile | the **profile owner** only |
+| `agent` | `…/agents/<agent-id>/secrets/<name>` | runs of that profile on behalf of the profile owner; in runs on behalf of anyone else and in `none` runs only if the owner ticked "usable by everyone who can use this profile" in the popup (the popup then states that sentence) | the **profile owner** only |
 | `workspace` | `…/workspaces/<workspace-id>/secrets/<name>` | runs in that workspace | a workspace member holding `plugin:lyndrix.plugin.ai_assistant:secrets:provide` |
 
 There is no run scope. A short-lived secret is an `agent` or `workspace` secret with `ai_secrets.expires_utc` set;
@@ -108,7 +109,7 @@ Hardening rules (normative):
 | Logging | access logs carry the route and request id only; the plugin never logs bodies of these routes |
 | Quotas | ≤ 3 pending per agent, 10 per agent per day, a duplicate pending name collapses into the existing request |
 | Expiry | pending requests expire after 24 h (setting); expired requests cannot be fulfilled |
-| What the popup shows | agent and profile, workspace, the run (link) and its origin, requested keys, the quoted purpose, the proposed `allowed_uses` (methods and paths) and `disclose_to_agent`, the proposed scope, who else can fulfil, expiry |
+| What the popup shows | agent and profile, workspace, the run (link) and its origin, requested keys, the quoted purpose, the proposed `allowed_uses` (methods and paths) and `disclose_to_agent`, the proposed scope, who else can fulfil, expiry; for scope `agent` the opt-in "usable by everyone who can use this profile" (default off) |
 | HTTP Basic | excluded from fulfilment regardless of D-10 (Basic disabled before I5 by default) |
 
 `allowed_uses`, `disclose_to_agent` and the scope are set by the human: the agent may propose them, the popup
@@ -123,7 +124,7 @@ Request record `ai_secret_requests`:
 |---|---|
 | `id` | UUID |
 | `agent_id`, `workspace_id`, `run_id` | who asks, in which workspace and run |
-| `on_behalf_of` | `user:<name>` or `none` (from the run's delegated identity) |
+| `on_behalf_of` | the human's bare username or `none` (from the run's delegated identity) |
 | `origin_channel` | the channel that started the run (web, app, gateway with sender mapped / unmapped, schedule, endpoint key) |
 | `name` | target secret name (pattern above) |
 | `fields` | JSON list of keys (single value or key-value set; optional file field for certificates) |
@@ -163,12 +164,14 @@ M7):
 
 ### 3.4 API
 
-Routes under `/api/plugins/lyndrix.plugin.ai_assistant/`; tools are published through the tool registry.
+Routes under `/api/plugins/lyndrix.plugin.ai_assistant/`; tools are published through the tool registry under the
+plugin's reserved prefix `assistant`, so their global names are `assistant_secret_request` and
+`assistant_secret_status`.
 
 | Endpoint / tool | Caller | Purpose |
 |---|---|---|
-| tool `secret_request` | agent (via broker) | create a request; returns `request_id` |
-| tool `secret_status` | agent (via broker) | `{state, ref}` for its own requests |
+| tool `assistant_secret_request` | agent (via broker) | create a request; returns `request_id` |
+| tool `assistant_secret_status` | agent (via broker) | `{state, ref}` for its own requests |
 | `GET /secret-requests?state=pending` | human | requests the caller may fulfil |
 | `GET /secret-requests/{id}` | human | popup data from the record |
 | `POST /secret-requests/{id}/fulfil` | human web session | values + final `allowed_uses`, `disclose_to_agent`, scope |
@@ -189,13 +192,16 @@ Decided in [ADR-0005](adr/0005-agent-identity.md); mechanics in
 
 ### 4.1 One service account per profile
 
-* Every assistant profile is one core service account of kind `agent`, named `agent:<profile-id>`. A new
-  sub-profile is a new account; nothing else is needed to give it an identity.
+* Every assistant profile is one core service account of kind `agent` with the username `agent-<profile-id>`
+  (no colon; `agent:<profile-id>` is its notation in audit rows and grant actor ids). A new sub-profile is a new
+  account; nothing else is needed to give it an identity. From release B human usernames may not contain `:`
+  and may not start with `agent-`; existing accounts are checked at the migration.
 * Kinds of profiles (generic): a house profile (voice/guest, few read tools, short turns, flagged `ai_profiles.house_level`),
   personal profiles (one per person, own memory, own secrets), an engineering profile (workspace tools, sandboxed
   execution), a document-management profile (one connector).
 * Ownership: each account has a human owner (the person for a personal profile, an admin for house and
-  engineering profiles) and an owning plugin (the AI-Assistant plugin).
+  engineering profiles) and an owning plugin (the AI-Assistant plugin). Release B stores them as `users.kind`
+  (`human` · `agent`), `users.owner` (username of the human owner) and `users.owning_plugin`.
 
 An account of kind `agent` cannot: log in, use HTTP Basic or OIDC/LDAP, have a password, mint keys, enroll
 devices, fulfil secret requests, answer approvals, or carry the `superadmin` flag. Admins cannot mint keys or set
@@ -206,10 +212,10 @@ humans).
 
 | API | Release | Use in the plugin |
 |---|---|---|
-| `users.disabled_at`, disable/enable API; `user_api_keys.expires_at` checked in `verify()` | A1 | account state for humans and agents; expiring keys |
+| `users.disabled_at`, disable/enable API; `user_api_keys.expires_at` checked in `verify()` | A1 (a core release of its own; must be released before I3a) | account state for humans and agents; expiring keys |
 | `ctx.service_accounts.ensure(name, roles, owner)` | B | create/update profile accounts on profile create/edit |
-| `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | B | per tool call, in the control plane: an in-process, single-use act-as handle (no token row) |
-| `ctx.service_accounts.issue_key(account, scopes, ttl)` | B | expiring key for an out-of-process client mapped to one profile (e.g. a voice client of the OpenAI-compatible endpoint, a new MCP client) |
+| `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | B | per HTTP request of a tool call, in the control plane: an in-process act-as handle, single use per request, accepted only from the in-process client (no token row) |
+| `ctx.service_accounts.issue_key(account, scopes, ttl)` | B | expiring **endpoint key** (reserved kind `endpoint`, one allowed path prefix, refused on every other path) for an out-of-process client mapped to one profile (e.g. an OpenAI-compatible client, the voice server, a new MCP client) |
 | `ctx.service_accounts.revoke_keys`, `disable`, `enable`, `delete` | B | lifecycle |
 | `ctx.secrets.read/write/list/delete` (CAS, destroying delete, confined to `plugins/<own id>/**`) | B | the agent and workspace subtrees |
 | `ApiIdentity.on_behalf_of`, `.via_agent`, `.subject`, `.is_session`, `.issued_at` | A1 (`is_session`, `issued_at`), B (the rest) | route checks (fulfilment requires `is_session`) |
@@ -243,15 +249,17 @@ runner (`LYNDRIX_API_KEY`). In I3a (core release B; runs still on the existing r
 
 1. A default profile account is created with `ensure`; the plugin's chat sessions run as `agent:<default
    profile>` on behalf of the logged-in user.
-2. The agent reaches Lyndrix only through the broker. Until I4 the broker's descriptor source is today's
-   hard-coded catalog. The control plane calls `act_as` per tool call, and every tool call is audited with actor
-   and `on_behalf_of`. `LYNDRIX_API_URL`/`LYNDRIX_API_KEY` are removed from the runner environment and from the
+2. The agent reaches Lyndrix only through the broker. Until I4 the broker runs today's catalog `Tool` classes as
+   code, with permissions from the mapping table reviewed in I3a; write tools run only with `dry_run: true`
+   until I3b ([assistant-platform.md §5.1](assistant-platform.md#51-the-only-path)). The control plane calls
+   `act_as` per HTTP request of a tool call, and every tool call is audited with actor and `on_behalf_of`. `LYNDRIX_API_URL`/`LYNDRIX_API_KEY` are removed from the runner environment and from the
    agent instructions (`app/logic/instructions.py`).
 3. "Vault spaces" (plaintext to the agent) are removed.
 4. The `identity.username` consumers in the plugins that get tools (orchestrator, monitoring, ITSM, entity
    registry, ai-assistant) are audited: a delegated call shows the agent account as `username`; routes that act
    for the human read `identity.subject` and say so in their descriptor (`subject: "on_behalf_of"`).
-5. The bot account is disabled and its keys revoked; it is deleted after I8.
+5. The bot account is disabled and its keys revoked; it is deleted after I8. Rollback of I3a: re-enable the bot
+   account and re-issue its key; the previous plugin version restores the key variable.
 
 Exit of I3a: no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; the
 `username` consumer audit done.
@@ -345,7 +353,8 @@ Read-only. Starts at the beginning of the program, in parallel with G0; it depen
 (D-16 for the method, D-25 for the timing). Collected per profile: connected gateways, tools actually called
 (names and counts, no arguments) including external tools (home automation, task tracker, code hosting),
 schedules (count, creator, target channel), skills (count; which were loaded), memory backend use (on/off,
-size), model and provider, voice latency (p50/p95 per turn).
+size), model and provider, voice latency (p50/p95 per turn), and whether the external agent performs real
+plugin upgrades through the MCP endpoint (owner decision D-29).
 
 Constraint: **the container, its configuration and its deployment repository stay unchanged until cut-over.**
 The inventory starts only after the owner gives an explicit order on *how* the agent's use may be read, choosing
@@ -386,8 +395,8 @@ owner decides D-7 from it; the result scopes I11 and H1.
 | H2 Secrets and identity | credentials for the shadow entered via flow B into its subtree; audit views | H1 | no plain secret file needed by the shadow | destroy the shadow's subtree |
 | H3 Shadow traffic | one test voice client on the plugin endpoint; answers compared with the live path | H2 | agreed quality and latency (ADR-0009 criteria) | point the client back |
 | H4 Per-channel switch | chat bot first, voice last: disconnect on the old side, connect on the plugin; move that channel's schedules | owner sign-off; D-8, D-9 | each switch reversible within minutes | reconnect the old side, re-enable its schedules, switch the URL back |
-| H5 Soak | two weeks; old side kept stopped-but-restorable | H4 | no open regressions; existing MCP clients moved to new scoped keys | restart the old side from its unchanged data |
-| H6 Decommission | stop and remove the old container and helpers, remove its deployment definition (owner-approved change in the infrastructure repository), delete plain credential files and any snapshot the owner extended; end the frozen MCP contract for existing clients | owner sign-off | old definition removed | none after H6 (by design) |
+| H5 Soak | two weeks; old side kept stopped-but-restorable | H4 | no open regressions; existing MCP clients moved to new endpoint keys of agent accounts | restart the old side from its unchanged data |
+| H6 Decommission | stop and remove the old container and helpers, remove its deployment definition (owner-approved change in the infrastructure repository), delete plain credential files and any snapshot the owner extended; end the frozen MCP contract for existing clients (their keys expire at the planned H6 date; an extension is an audited admin action, D-29) | owner sign-off | old definition removed | none after H6 (by design) |
 
 ### 6.3 Safety rules
 
@@ -400,7 +409,8 @@ owner decides D-7 from it; the result scopes I11 and H1.
   its owner.
 * **Never two processes on one home directory.**
 * **Voice endpoint**: path allow-list (`chat/completions` only); approval, steer and stop are never exposed;
-  per-client credentials (expiring keys, ADR-0005) mapped to one `house_level` profile, rate- and cost-limited.
+  per-client credentials (expiring, path-fenced endpoint keys, ADR-0005) mapped to one `house_level` profile,
+  rate- and cost-limited.
 * **Credential rotation at cut-over is an owner decision (D-8)**: credentials taken from plain files are treated
   as exposed and are rotated by their owner, ordered per channel. The agents' standing rule is "never rotate"; no
   agent rotates anything without that order.
@@ -429,6 +439,7 @@ Review 1:
 | W7, W8 | 5.2 (B consequences), 3.1 (body handling) |
 
 Review 2: every finding is mapped in [security-model.md, Appendix B](security-model.md#appendix-b-review-2-finding-map).
+Review 3: every finding is mapped in [security-model.md, Appendix C](security-model.md#appendix-c-review-3-finding-map).
 
 ## 8. Increments for this part
 
@@ -437,7 +448,7 @@ Integrated plan and gates: [index.md §4](index.md#4-integrated-plan).
 | Increment | Scope | Entry gate | Exit criteria | Tests |
 |---|---|---|---|---|
 | H0 | inventory per 5.4 | owner order on the method (D-16) and the timing (D-25); parallel to G0 | inventory complete; D-7 decided | — |
-| I3a (identity side) | default profile account, `act_as` per tool call, bot key and vault spaces removed, `username` consumer audit | ADR-0004…0008 accepted; core release B | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; consumer audit done | I3a rows of [security-model.md §11](security-model.md#11-security-test-set) |
+| I3a (identity side) | default profile account, `act_as` per HTTP request of a tool call, bot key and vault spaces removed, `username` consumer audit | ADR-0004…0008 accepted in their revision 2.2 form (not G0); core release A1 released; ships core release B | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; consumer audit done | I3a rows of [security-model.md §11](security-model.md#11-security-test-set) |
 | I5 (delivery side) | flows A and B, scopes `agent`/`workspace`, request records with origin, popup in web and app, `ctx.notify` endpoint, metadata views | I3a (release B: `ctx.secrets`, `is_session`), I4; HTTP Basic disabled (D-10) or excluded from the routes | a request fulfilled from the app ends in Vault; agent sees only the reference | I5 rows of [security-model.md §11](security-model.md#11-security-test-set) (own-password limits, scope owner rule, methods/paths, 422 echo, wrong identity kinds); cluster race fulfil vs expiry |
 | I8 | all profiles as service accounts, sub-profile creation, subtrees, per-profile model key, lifecycle UI, audit views | I3a, I5 | one non-default profile runs end to end as `agent:` with act-as handles; disable stops it immediately | act-as matrix; I8 rows of §11; delete destroys all versions |
 | H1–H3 | shadow profile, secrets, shadow voice traffic | D-7; for C-scoped: the I11 blocks the profile uses (including the endpoint) and I4b when external tools are in use | test set and latency criteria met | replay set; no-egress scratch check |
@@ -454,8 +465,8 @@ release per Lyndrix rules, one merge = one deploy and a check; core changes to p
 | D-8 | Rotate every migrated credential at cut-over | yes, ordered per channel by the owner |
 | D-9 | Chat bot: one token shared by notifier and assistant, or two bot applications | two bot applications: the notifier keeps its own, the assistant gets the conversational one; one consumer per token |
 | D-10 | Disable HTTP Basic on the API | yes before I5; until then excluded from enrollment, fulfilment and approval routes |
-| D-11 | Model credentials: API key per profile with cap vs subscription login | API key per profile + monthly cap (recommendation); does not gate I3 – the proxy substitutes either kind, verified in I3c |
-| D-12 | Owners for the push server, the memory service, the agent runtime and egress proxy, the encrypted backups, the per-device voice instances | one named owner each; push server before I1, runtime, proxy and backups before the I3c rollout, the others before the increment that needs them |
+| D-11 | Model credentials: API key per profile with cap vs subscription login | API key per profile + monthly cap (recommendation); does not gate I3 – the proxy substitutes either kind; a failed pass-through check for the subscription kind in I3c makes API keys mandatory |
+| D-12 | Owners for the push server, the memory service, the agent runtime and egress proxy, the encrypted backups, the per-device voice instances | one named owner each; push server before the I1 production rollout; voice instances before I6; runtime, proxy and backups before the I3c rollout; the others before the increment that needs them |
 | D-14 | Transcripts/memory/skills in the Lyndrix DB | memory, skills, schedules, transcripts: DB |
 | D-16 | How H0 may read the external agent's actual use (section 5.4) | the owner runs the upstream export and status commands and hands over a redacted result |
 | D-21 | External tools through an external tool connector (I4b) | yes |
@@ -463,3 +474,4 @@ release per Lyndrix rules, one merge = one deploy and a check; core changes to p
 | D-23 | Profiles on another provider's models | moved to supported models; provider abstraction later |
 | D-25 | Run the read-only inventory H0 now, parallel to G0 | yes |
 | D-26 | Agent-to-agent secret hand-over (flow C) | later |
+| D-29 | Existing MCP clients until the cut-over: plugin upgrade preview-only; key end date = planned cut-over (H6) date, extension only as an audited admin action | yes, unless H0 shows real use |

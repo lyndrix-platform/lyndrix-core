@@ -1,6 +1,6 @@
 # ADR-0007: Assistant placement – control plane on every instance, runs from a DB queue
 
-> Design proposal, revision 2.1. Reviewed, not implemented.
+> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
 
 **Status:** accepted (supervisor decision within design revision 2)
 **Date:** 2026-12-12

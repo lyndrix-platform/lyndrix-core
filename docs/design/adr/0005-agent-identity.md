@@ -1,7 +1,8 @@
 # ADR-0005: Agent identity – service accounts, expiring scoped keys, act-as handles
 
-* **Status:** accepted (supervisor decision within the design, revision 2.1; account state and key expiry in
-  core release A1, service accounts and act-as handles in core release B, used from I3a, completed in I8)
+* **Status:** accepted (supervisor decision within the design, revision 2.2; account state and key expiry in
+  core release A1, which is released first, as a release of its own; service accounts and act-as handles in core
+  release B, used from I3a, completed in I8)
 * **Date:** 2026-12-12
 
 ## Context
@@ -44,11 +45,12 @@
 
 Option 3.
 
-**Release A1** (with I1; generic, used by humans, devices and agents):
+**Release A1** (a core release of its own, released when merged; first used by I1, required by I3a; generic,
+used by humans, devices and agents):
 
 | Surface | Behaviour |
 |---|---|
-| `users.disabled_at` + disable/enable API | sessions and keys of a disabled account are refused; `act_as` refuses a disabled agent or `on_behalf_of` |
+| `users.disabled_at` + disable/enable API | a disabled account is refused at `verify()`, HTTP Basic, LDAP/OIDC and the UI storage session; `act_as` refuses a disabled agent or `on_behalf_of`; below A1 (rollback, late join) see [device-bridge.md §5.7](../device-bridge.md#57-core-releases-and-the-version-gate) |
 | `user_api_keys.expires_at` | new column, checked in `verify()`; used by device keys ([ADR-0002](0002-device-credential.md)) and agent keys |
 | cluster version gate | agent-account creation (and enrollment, device keys) refused until every live instance reports a core version ≥ the release that carries the feature |
 
@@ -56,11 +58,12 @@ Option 3.
 
 | API | Behaviour |
 |---|---|
+| columns `users.kind` (`human` · `agent`), `users.owner`, `users.owning_plugin` | the account kind, its human owner (username) and its owning plugin; from B human usernames may not contain `:` or start with `agent-` (existing accounts checked at the migration) |
 | `ctx.service_accounts.ensure(name, roles, owner)` | create or update an account of kind `agent`, owned by the calling plugin and by the human `owner`; idempotent; DDL-safe under concurrent boot |
-| `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | in-process, single-use act-as handle, TTL ≤ the call timeout ([security-model.md §2](../security-model.md#2-principal-model)); no token row |
-| `ctx.service_accounts.issue_key(account, scopes, ttl)` | expiring scoped API key; empty scopes refused |
+| `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | in-process act-as handle, single use per HTTP request, accepted only from the in-process client, TTL ≤ the call timeout ([security-model.md §2](../security-model.md#2-principal-model)); no token row |
+| `ctx.service_accounts.issue_key(account, scopes, ttl)` | expiring **endpoint key**: reserved kind `endpoint` with one allowed path prefix (MCP endpoint, `…/v1/chat/completions`, `…/voice/sessions`); `authenticate_request` refuses it on any other path, in the same code path as the device fence; empty scopes refused |
 | `ctx.service_accounts.revoke_keys(account)` | revoke the account's keys |
-| `ctx.service_accounts.disable(account)` / `enable` | sets/clears `users.disabled_at`; immediate |
+| `ctx.service_accounts.disable(account)` / `enable` | sets/clears `users.disabled_at` (full effect once every instance runs A1) |
 | `ctx.service_accounts.delete(account)` | delete keys and account; the plugin destroys the agent's Vault subtree first |
 
 An account of kind `agent`:
@@ -73,7 +76,8 @@ An account of kind `agent`:
 * is visible in the Users page (read-only, owner, owning plugin, roles) and can be disabled there by admins
   (trust model statement 6).
 
-Profiles: each assistant profile is one account `agent:<profile-id>`; a new sub-profile is a new account.
+Profiles: each assistant profile is one account with the username `agent-<profile-id>` (notation
+`agent:<profile-id>` in audit rows and grant actor ids); a new sub-profile is a new account.
 Rights = roles on the account ∩ act-as scopes ∩ the acting user ([ADR-0004](0004-principal-model.md)). Each
 agent has its own Vault subtree `plugins/<assistant plugin id>/agents/<agent-id>/` through `ctx.secrets`
 ([ADR-0006](0006-secret-references-and-broker.md)).
@@ -91,10 +95,11 @@ agent has its own Vault subtree `plugins/<assistant plugin id>/agents/<agent-id>
 
 ## Security notes
 
-* No credential of an agent account is ever placed in an agent-controlled process; the control plane holds an
-  act-as handle per tool call, in process.
+* No credential of an agent account other than a path-fenced endpoint key is placed in an agent-controlled
+  process; the control plane holds an act-as handle per HTTP request of a tool call, in process.
 * Expiring keys for out-of-process clients are per client, mapped to one profile, rate- and cost-limited. New MCP
-  clients get keys scoped to `plugin:lyndrix.plugin.ai_assistant:mcp` only ([security-model.md §3](../security-model.md#3-enforcement-points)).
+  clients must use an endpoint key of an agent account with a fixed owner, scoped to
+  `plugin:lyndrix.plugin.ai_assistant:mcp` only; a human's key is refused by the MCP endpoint ([security-model.md §3](../security-model.md#3-enforcement-points)).
 * Account deletion destroys the Vault subtree (all versions) before the account row is removed; audit rows stay.
 
 ## Revisit triggers

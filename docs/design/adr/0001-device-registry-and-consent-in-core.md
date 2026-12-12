@@ -37,9 +37,12 @@
 
 Option 3, delivered in **two core releases** ([device-bridge.md](../device-bridge.md) section 5.7):
 
-* **A1 (with I1):** registry, pairing and push endpoint tables, device key kind with `expires_at` and the fence,
-  account state `users.disabled_at`, session marker, router audience metadata including the resolved recipients,
-  sensitive-topic prefix matching, the cluster version gate. The capability index is static (`push`).
+* **A1 (a core release of its own, released when merged; first used by I1, required by I3a):** registry, pairing
+  and push endpoint tables, device key kind with `expires_at` and the fence, account state `users.disabled_at`
+  (refused on every login path), session marker, router audience metadata including the resolved recipients, the
+  notification visibility predicate and recipient enumeration extracted into one function, sensitive-topic prefix
+  matching, the bus noise list wired into `emit` with prefix matching (checked before the sensitive branch), the
+  cluster version gate. The capability index is static (`push`).
 * **A2 (with I2):** grants, the **asynchronous** request queue (`POST /api/devices/requests` returns at once, results
   by long-poll), audit with one hash chain per device, `ctx.devices`, and the table `device_capability_flags
   (plugin_id, capability, active, updated_at)`. The index is declared **and** flag row active **and** plugin enabled

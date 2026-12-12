@@ -1,9 +1,11 @@
 # Device Bridge: push, on-demand device sensors, voice on the phone
 
-> **Design proposal, revision 2.1. Reviewed, not implemented.** Written 2026-12-12 against core 1.13.2 (API 1.15),
-> `lyndrix-app` 0.3.0 (untagged) and `lyndrix-ui` 1.12.x. Revisions 1 and 2 each went through a security and an
-> architecture review; every finding was decided. Revision 2.1 applies the second round (asynchronous device
-> requests, grants bound to the backend origin, three core releases, encrypted wakes, the voice and keyguard rules).
+> **Status: design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker;
+> implementation starts after the owner's approval. Not implemented.** Written 2026-12-12 against core 1.13.2
+> (API 1.15), `lyndrix-app` 0.3.0 (untagged) and `lyndrix-ui` 1.12.x. Revisions 1, 2 and 2.1 each went through a
+> security and an architecture review; every finding was decided. Revision 2.2 applies the third round (device-owner
+> predicate, request ownership, A1 as a release of its own, phone voice at house level until the switch, rollback
+> limits).
 > Part 1 of the design set; the integrated phase plan, verification and
 > operations live in [index.md](index.md). Every point that needs a real device or a fetched upstream document is
 > a named G0 spike item (section 14); nothing here is claimed from memory.
@@ -51,7 +53,7 @@ Increments: G0 spikes, I1 push, I2 consent + location, I2b more sensors, I6 voic
 | Push notifications backend to phone via the app | 9, 6 | I1 |
 | Sensors on demand, not live; or explicitly configured | 7, 8; "explicitly configured" = per-request grant, scheduled mode deferred (15) | I2, I2b |
 | Settings status list: shared on/off, last request, who asked | 7.3 | I2 |
-| The assistant by voice on the phone: push-to-talk, speech-to-text, dispatch, text-to-speech | 11 (client side), [ADR-0010](adr/0010-voice-home.md) | I6 |
+| The assistant by voice on the phone: push-to-talk, speech-to-text, dispatch, text-to-speech | 11.1 (client side; the dispatch component stays in the external voice pipeline, unchanged), [ADR-0010](adr/0010-voice-home.md) | I6 |
 | Wake word | out of scope, replaced by assistant gesture + push-to-talk (1, 11) | I6, I7 |
 | PIN elevation "as before" | not on phones in v1 (11, D-6) | later |
 | Assistant role: app appears in the system assistant list only while a plugin uses the feature; no dialog of its own | 11.3 (listed whenever the capability is active; opt-out switch only) | G0, I7 |
@@ -71,8 +73,8 @@ Increments: G0 spikes, I1 push, I2 consent + location, I2b more sensors, I6 voic
 | Bus | The bus logs payloads at INFO with name-based redaction; its sensitive-topic list holds two exact vault topics (`app/core/bus.py`). Bridged cluster events persist in `cluster_events` for 1 h (`cluster/logic/drivers/db.py`). `ctx.request` is local only. |
 | Capabilities | `ModuleManifest` has no device field; unknown fields are dropped by older cores (`getattr`-guard). Precedents: `panels`, `ai_instructions_route`, `register_nav_entries` (per instance). |
 | App | Capacitor 7 (`^7.0.0`), remote-loaded UI, `BackendSwitcherPlugin` (`getServerUrl`, `setServerUrl`, `resetServerUrl`, `getInfo`: version only; `setServerUrl` is callable from the loaded page). Only `INTERNET` declared, `allowBackup="true"`. Tags are `v0.2.0` and `v0.2.1`; 0.3.0 is not tagged. The only workflow is `release.yml` (tag-triggered); unit tests never run on PRs. |
-| Voice | Tablet clients are server-side instances per `client_id` (one connection each); wake word is server-side; no push-to-talk message in protocol v0. A session endpoint `POST /jarvis/session` exists in the wall-dashboard plugin. |
-| PIN elevation | The PIN approval plugin and the voice-side code exist and are released; the elevation path is not configured end to end. **PIN elevation is not in use**, and this design does not rely on it. |
+| Voice | The voice pipeline used with Lyndrix may run one server-side client instance per `client_id` (one connection each) and detect the wake word server-side; its protocol has no push-to-talk message yet. A session endpoint `POST /jarvis/session` exists in the wall-dashboard plugin. |
+| PIN elevation | The PIN approval plugin and the voice-side code exist and are released. **PIN elevation is not relied on by this design.** |
 | AI-Assistant plugin | Claude Code in a sandboxed runner, text chat; no voice code. Its role in this design: [assistant-platform.md](assistant-platform.md). |
 
 ## 4. Architecture
@@ -108,8 +110,8 @@ No `voice-bridge` plugin exists. No plugin may need another plugin: every consum
 
 Layout per the canonical anatomy: `app/core/components/devices/{model,logic,api}`, one service singleton, router
 registered in `main.py`, tables created with `ensure_table_once` under `db_instance.advisory_lock("lyndrix_bootstrap")`.
-This part changes the core in **two releases**: **A1** (with I1) and **A2** (with I2); section 5.7 lists what each
-carries. (The assistant part adds a third release, B, with I3a.) Trust model and principal model:
+This part changes the core in **two releases**: **A1** (a core release of its own, first used by I1) and **A2**
+(with I2); section 5.7 lists what each carries. (The assistant part adds a third release, B, with I3a.) Trust model and principal model:
 [security-model.md](security-model.md) sections 1 and 2 ("installed plugins are trusted code; consent protects
 users against legitimate plugins over-asking, other users and agents").
 
@@ -119,8 +121,8 @@ Release in the last column: A1 or A2.
 
 | Table | Columns (type, constraint) | Rel. |
 |---|---|---|
-| `devices` | `id` CHAR(36) PK; `user_id` VARCHAR(100) idx; `name` VARCHAR(100); `platform` VARCHAR(16); `app_version` VARCHAR(32); `bridge_api` INT; `features` JSON; `os_permissions` JSON; `key_id` INT UNIQUE FK `user_api_keys.id`; `is_primary` BOOL; `created_at`, `last_seen_at` DATETIME; `revoked_at` DATETIME NULL | A1 |
-| `device_pairings` | `id` CHAR(36) PK; `code_hash` CHAR(64); `secret_hash` CHAR(64); `source_hash` CHAR(64) (hash of the client address as the trusted-proxy rules resolve it; used only for the per-source cap); `name`, `platform`, `app_version`; `user_id` NULL until confirmed; `state` (`open`/`confirmed`/`done`/`expired`); `attempts` INT; `expires_at` (5 min). The 8-digit code is unique among open rows. | A1 |
+| `devices` | `id` CHAR(36) PK; `username` VARCHAR(50) idx (keyed like `user_api_keys.username`); `name` VARCHAR(100); `platform` VARCHAR(16); `app_version` VARCHAR(32); `bridge_api` INT; `features` JSON; `os_permissions` JSON; `key_id` INT UNIQUE FK `user_api_keys.id`; `is_primary` BOOL; `created_at`, `last_seen_at` DATETIME; `revoked_at` DATETIME NULL | A1 |
+| `device_pairings` | `id` CHAR(36) PK; `code_hash` CHAR(64); `secret_hash` CHAR(64); `source_hash` CHAR(64) (hash of the client address as the trusted-proxy rules resolve it; used only for the per-source cap); `name`, `platform`, `app_version`; `username` VARCHAR(50) NULL until confirmed; `state` (`open`/`confirmed`/`done`/`expired`); `attempts` INT; `expires_at` (5 min). The 8-digit code is unique among open rows. | A1 |
 | `device_push_endpoints` | PK (`device_id` FK, `provider` VARCHAR(32)); `endpoint` TEXT (**secret column**); `webpush_pub` VARCHAR(128); `webpush_auth` VARCHAR(48) (**secret column**; the payload-encryption key material of the device as RFC 8291 defines it); `updated_at`. Secret columns are never logged, audited or exported (also not in support bundles); device key rotation regenerates both. | A1 |
 | `device_grants` | PK (`device_id` FK, `capability` VARCHAR(64), `actor` VARCHAR(190)); `state` (`requested`/`off`/`on`); `mode` (`ask`/`auto`); `label` VARCHAR(100) (as reported by the device, captured there when the grant was switched on); `reported_at`; `updated_at`. No NULL allow-list exists: one row per actor. `on` is a cache of what the device reported. The authoritative grant lives on the device, keyed by `(origin, device_id)` (section 7.2). | A2 |
 | `device_requests` | `id` CHAR(36) PK; `device_id` FK; `capability`; `params` JSON; `actor`, `on_behalf_of`; `reply_pub` VARBINARY(65) (the caller's ephemeral public key); `state` (`pending`, `delivered`, `answered`, `consumed`, `denied`, `expired`); `outcome` VARCHAR(24); `response` MEDIUMBLOB NULL (sealed, section 8); `created_at`, `expires_at`; idx (`actor`, `created_at`), (`device_id`, `capability`, `created_at`). No private key is ever stored. | A2 |
@@ -153,9 +155,9 @@ or plugin route identity; the actor is derived by the core ([ADR-0004](adr/0004-
 | `PUT /api/devices/{id}/grants` | owner | instant `off` for any capability; `on` is accepted only for `low`-risk capabilities and refused for `medium`/`high` (those are switched on on the device, section 7.2) |
 | `GET /api/devices/{id}/audit` | owner sees details; admin sees counts only | status history |
 | `POST /api/devices/requests` | principal with `device:request` and a grant | queue one request (the HTTP facade); returns `{request_id, state}` **at once**; the caller sends its own `reply_pub` |
-| `GET /api/devices/requests/{id}?wait=<=25` | the principal that created the request | long-poll for the sealed result (section 8); idempotent until consumed |
+| `GET /api/devices/requests/{id}?wait=<=25` | the identity whose `(actor, on_behalf_of)` equals the request's; any other caller gets 404 (not 403); request ids are random UUIDv4 | long-poll for the sealed result (section 8); idempotent until consumed; at most N open waits per principal (setting) |
 | `PUT /api/devices/self/push` | device key | register or replace the push endpoint (validated, section 9) |
-| `POST /api/devices/self/heartbeat` | device key | app version, `getCapabilities()` result, OS permission state, device-local grants (with their captured labels) and the device log digest; extends the key's `expires_at` |
+| `POST /api/devices/self/heartbeat` | device key | app version, `getCapabilities()` result, OS permission state, device-local grants (with their captured labels) and the device log digest; extends the key's `expires_at`. Response: the capability index for the enrolled origin (`id`, `active`, `min_bridge_api`); this is how the native layer reads the index, because the device key reaches no other route |
 | `GET /api/devices/self/pending` | device key | pending sensor requests for this device |
 | `POST /api/devices/self/requests/{id}/response` | device key | answer or refuse (grant re-checked in the update) |
 | `GET /api/devices/self/notifications` , `POST /api/devices/self/notifications/{id}/read` | device key | catch-up view over the existing notification store; read marks `notification_user_states` |
@@ -177,14 +179,17 @@ New permissions (names indicative): `device:request` (consumers), `device:manage
   `ctx.register_push_provider(provider_id)` only tells the core that a provider exists (to answer `no_transport`
   without waiting). Guard with `getattr(ctx, "devices", None)` on older cores.
 * **HTTP:** `POST /api/devices/requests` and `GET /api/devices/requests/{id}` for authenticated principals,
-  including delegated agent identities (`actor = agent:<id>`, `on_behalf_of = user:<name>`). HTTP callers always send
-  their own `reply_pub` and unseal themselves; the core never holds a private key for them.
+  including delegated agent identities (actor `agent:<id>`, `on_behalf_of` = the human's bare username). HTTP
+  callers always send their own `reply_pub` and unseal themselves; the core never holds a private key for them.
 * **Agent path:** the core publishes the tools `device_request` (returns `pending {request_id}`) and
-  `device_request_status` (the model polls it, as it does `secret_status`) in its own descriptor list; with the
-  core's tool prefix their global names are `lyndrix_device_request` and `lyndrix_device_request_status`
-  ([ADR-0011](adr/0011-tool-registry.md)). The tool broker is an HTTP caller: it uses one key pair per device tool
-  call and keeps the private key in the worker's memory, keyed by `request_id`, for the request TTL. If the run moved
-  to another worker meanwhile, the result is lost and the agent asks again (rare, stated).
+  `device_request_status` (the model polls it, as it does `assistant_secret_status`) in its own descriptor list;
+  with the core's tool prefix their global names are `lyndrix_device_request` and `lyndrix_device_request_status`
+  ([ADR-0011](adr/0011-tool-registry.md)). They are published by the first core release that contains both A2 and
+  the tool surface of release B. The tool broker is an HTTP caller: it uses one key pair per device tool call and
+  keeps the private key in the worker's memory, keyed by `(conversation_id, on_behalf_of, request_id)`, for the
+  request TTL; the status tool answers `not_found` for any other run. If the run moved to another worker meanwhile,
+  the result is lost and the agent asks again (rare, stated). Device tools are not offered to external MCP clients
+  in v1 (the reply key is held per instance).
 * **Facade rule for unattended runs.** Requests for `medium` and `high` capabilities are refused when the delegated
   identity has `on_behalf_of = none` (unmapped gateway senders, per-client endpoint keys). `may_use_location`
   cannot be set on a profile reachable from `none` channels
@@ -199,8 +204,9 @@ New permissions (names indicative): `device:request` (consumers), `device:manage
 | `device:capabilities_changed` | local | `{}`; for plugins and UIs that refresh a view. **No transport sends anything to devices because of it.** |
 
 All `device:*` topics go on the bus's sensitive-topic list (payload never logged) and, as wake topics, on the bus
-noise list (logged at DEBUG). The current list matches exact topics, so release A1 adds prefix matching. Sensor
-values never travel on the bus.
+noise list. Today the sensitive list matches exact topics and the noise list is set but never read. Release A1
+adds prefix matching to both and wires the noise list into `emit`, checked before the sensitive branch: a topic
+that is sensitive and noisy is logged at DEBUG with `[REDACTED]`. Sensor values never travel on the bus.
 
 ### 5.5 Capability index
 
@@ -211,36 +217,53 @@ Manifest field `device_capabilities=[{"id": "location", "reason": "…", "modes"
 **declared and flag row active and plugin enabled (cluster state)**, so every instance answers the same. The table
 ships with release A2; **I1 needs only the static capability `push`.** Core vocabulary: `push`, `voice_assistant`,
 sensor ids; other ids are open strings. `min_bridge_api` and `min_app_version` let the app and UI hide what an old
-APK cannot do. The app re-evaluates at start, on foreground and on each heartbeat. **There is no wake hint to
-devices** when the index changes.
+APK cannot do. The app re-evaluates at start, on foreground and on each heartbeat; the native layer reads the
+index from the heartbeat response (section 5.2). **There is no wake hint to devices** when the index changes.
 
 ### 5.6 Not in core
 
 No inbox (push content refers to the notification store), no `PushTransport` ABC (the transport plugin handles
 `device:wake_needed`), no scheduled mode, no sensor schemas, no voice, no value cache. The router gets additive
 changes (release A1): it passes `required_permission`, the targeted `user_id` (if any), the endpoint's `sensitive`
-flag and **the resolved recipient set** to adapters in `OutboundMessage.metadata`. The core exposes the bell's
-visibility decision as one function; the router uses it to resolve recipients and the adapter calls the same
-function again at send time. There is no second implementation of "who may see this notification".
+flag and **the resolved recipient set** to adapters in `OutboundMessage.metadata`. Today the bell's visibility
+decision is split: `NotificationService.visible_for(user_id, permission_check)` filters a per-user list over a
+per-instance cache, the endpoint mute sits in `notifications/api.py` (`_muted_endpoints`), and there is no
+recipient enumeration. Release A1 extracts **one predicate `(notification, username) → bool`** that includes the
+mute, plus a **recipient enumeration** built on it (precedent: the recipient resolution in
+`broadcast_toast_async`). The bell, the router (to resolve recipients) and the adapter (again at send time) call
+the same predicate. There is no second implementation of "who may see this notification".
 
 ### 5.7 Core releases and the version gate
 
 | Release | With | Carries |
 |---|---|---|
-| **A1** | I1 | device registry (`devices`, `device_pairings`, `device_push_endpoints`); `user_api_keys.kind`, `device_id`, **`expires_at` and its check in `api_key_service.verify()`**; the fence in `authenticate_request`; account state **`users.disabled_at`** (disable/enable API; sessions and keys of a disabled account are refused; agent accounts use it too); session marker (`is_session`, `issued_at`) on `ApiIdentity`; push endpoint record; router audience metadata including the resolved recipients; sensitive-topic prefix matching including `notification:routed`; the cluster version gate; device keys hidden from the users API |
+| **A1** | own release; first used by I1, required by I3a | device registry (`devices`, `device_pairings`, `device_push_endpoints`); `user_api_keys.kind`, `device_id`, **`expires_at` and its check in `api_key_service.verify()`**; the fence in `authenticate_request`; account state **`users.disabled_at`** (disable/enable API; a disabled account is refused at `verify()`, HTTP Basic (`verify_local_login`), external-directory login (LDAP/OIDC) and the UI storage session; agent accounts use it too); session marker (`is_session`, `issued_at`) on `ApiIdentity`; push endpoint record; router audience metadata including the resolved recipients; the extracted visibility predicate and recipient enumeration (5.6); sensitive-topic prefix matching including `notification:routed`; the bus noise list wired into `emit` with prefix matching and checked before the sensitive branch (sensitive and noisy → DEBUG, `[REDACTED]`), with `device:*` on it; the cluster version gate; device keys hidden from the users API |
 | **A2** | I2 | `device_grants`, the asynchronous request queue, `device_audit` (+ anchors), `ctx.devices`, `device_capability_flags` |
-| **B** | I3a | assistant part ([assistant-platform.md](assistant-platform.md)); it reuses `expires_at` and `disabled_at` from A1 |
+| **B** | I3a | assistant part ([assistant-platform.md §11](assistant-platform.md#11-core-additions-release-b)); it reuses `expires_at`, `disabled_at` and the session marker from A1, so A1 must be released first |
+
+**A1 is a core release of its own.** It is released when its core content is merged. It does not wait for G0 or
+for the device-bridge and app parts of I1. The I1 entry gate (G0 push items) applies to the device-bridge plugin,
+the app and turning on enrollment in production. I3a needs A1 released (`expires_at` for agent keys,
+`disabled_at` in `act_as`, `is_session` for fulfilment).
 
 The `device-bridge` plugin declares `min_core_version` = A1 for I1 and A2 for I2 (a `min_core_version` per
 increment).
 
 **Cluster version gate.** Enrollment, `kind=device` keys and agent-account creation are refused until every live
 instance reports a core version >= the release that carries the feature (the cluster instance list carries each
-instance's `core_version`). Without it, an instance still on the previous core ignores `user_api_keys.kind`: a device
-key would be an ordinary scoped key there and pass every plugin route that only checks authentication. A mixed-version
-test on the HA test bench belongs to I1's exit ([index.md](index.md) section 5). Stated limit: the gate protects
-the rollout. If an instance is later rolled back below A1 while device keys exist, the fence is absent on that
-instance; the rollback procedure must suspend device keys first.
+instance's `core_version`). "Live" means every instance whose state is not `dead`. An instance whose `core_version`
+is NULL counts as below every release. Without the gate, an instance still on the previous core ignores
+`user_api_keys.kind`: a device key would be an ordinary scoped key there and pass every plugin route that only
+checks authentication. A mixed-version test on the HA test bench belongs to I1's exit ([index.md](index.md)
+section 5).
+
+Stated limit: the gate protects the rollout. An instance below A1 that is rolled back, or that (re)joins later on
+an old image, ignores `user_api_keys.kind`, `expires_at` and `users.disabled_at`: on that instance device keys are
+ordinary scoped keys, expired keys work again and disabled accounts can log in. The rollback procedure therefore
+(1) suspends device keys, (2) revokes the sessions and keys of every disabled account and every expired key,
+before any instance runs below A1. An instance whose `core_version` is NULL counts as below every release. The
+same holds for release B and agent accounts. During a forward rollout, instances still below A1 do not enforce
+`disabled_at`; a disable takes full effect once every instance runs A1.
 
 ## 6. Device credential and enrollment
 
@@ -318,9 +341,16 @@ are keyed by `(origin, device_id)`.** A new enrollment, also on the same origin,
   operates.**
 * **Per (device, capability, actor)**, always an explicit list; `null` does not exist. A plugin or agent that newly
   declares a capability appears as *requested*, never as granted.
+* **A grant to an agent serves only the device owner.** A grant to an `agent:` actor means "this agent may read the
+  value **for me**". The core refuses a delegated request whose `on_behalf_of` is not the device's owner
+  (`no_consent`, section 8 step 2); the only exception is a parent that owner decision D-1 names and that was
+  confirmed on that device. Several people can share one agent profile, so the grant row alone, keyed per actor,
+  would not tell them apart.
 * **What the user sees.** The native grant screen and the `ask` prompt show the **actor id and the label captured
   when the grant was switched on**. Text that arrives with a request is shown only as "reason (from server)". A
-  backend therefore cannot relabel `agent:x` as something familiar after the grant exists.
+  backend therefore cannot relabel `agent:x` as something familiar after the grant exists. The native grant screen
+  for an `agent:` actor states "only for requests you make yourself"; for a `plugin:` actor it states "this plugin
+  decides who sees the value".
 * **Two answer modes.** `ask`: the request raises a notification on the phone; the user taps to share; the read
   happens in the foreground and always works. `auto`: answered silently in the background; needs the OS
   prerequisites in section 9.5 and is shown as such; otherwise the grant falls back to `ask`.
@@ -360,7 +390,10 @@ Sequence for one location request:
    `POST /api/devices/requests` with its own `reply_pub`). The core derives actor and `on_behalf_of`.
 2. Checks, in the request transaction: user has devices; device selected (`device_id` | `primary` | `most_recent`);
    `no_device` immediately if the device has no push endpoint, or its last heartbeat is older than the setting;
-   `no_transport` if no provider is registered; `no_consent` if no grant row is `on` for this actor; `refused` for
+   `no_transport` if no provider is registered; `no_consent` if no grant row is `on` for this actor; `no_consent` if
+   the identity is delegated (`via_agent`) and `on_behalf_of` is not the device's owner, unless owner decision D-1
+   names `on_behalf_of` as a parent confirmed on that device (a grant to an `agent:` actor means "this agent may
+   read the value for me"; it never serves another person); `refused` for
    `medium`/`high` with `on_behalf_of = none`; `rate_limited` from request rows (per (device, capability) and per
    actor, counted in the table, so cluster-correct).
 3. The row is inserted `pending` with `reply_pub` and a TTL by the cached answer mode: **`auto` 60 s, `ask` 5 min**
@@ -374,7 +407,8 @@ Sequence for one location request:
    The value is sealed to `reply_pub` (ECDH P-256, HKDF, AES-GCM, request id as context), so the row holds no
    plaintext. It then emits the cluster event `device:answered {request_id}`.
 6. The caller learns the result by **long-poll**: `GET /api/devices/requests/{id}?wait=<=25` (the facade wraps this
-   for plugins). A poll that is cut (drain, load balancer, restart) is retried by the caller and loses nothing. The
+   for plugins). The core answers only the identity whose `(actor, on_behalf_of)` equals the request's; any other
+   caller gets 404, and the request stays answerable for its creator. A poll that is cut (drain, load balancer, restart) is retried by the caller and loses nothing. The
    poll that returns the value runs, in one transaction, `UPDATE … SET response=NULL, state='consumed' WHERE id=? AND
    state='answered'`; rowcount 1 means the caller owns the value and unseals it in memory. If that very response is
    lost in transit, the request stays `consumed` without a value and the caller asks again (rare, stated).
@@ -386,7 +420,7 @@ Sequence for one location request:
 |---|---|---|
 | Plugin through `ctx.devices` | created by the facade; private key in the memory of that instance until the request ends or expires | request ends `expired`; the plugin retries |
 | HTTP caller | its own; the core never sees the private key | the caller asks again |
-| Tool broker (agent path) | one pair per device tool call; private key in the worker's memory keyed by `request_id`, TTL = request TTL | the run moved to another worker: result lost, the agent asks again |
+| Tool broker (agent path) | one pair per device tool call; private key in the worker's memory keyed by `(conversation_id, on_behalf_of, request_id)`, TTL = request TTL; the status tool answers `not_found` for any other run | the run moved to another worker: result lost, the agent asks again |
 
 No private reply key is ever written to a table.
 
@@ -435,7 +469,8 @@ embedded FCM distributor is a considered option there).
    quiet hours come in I2. Default binding policy: `app_push` is bound implicitly for endpoints of severity >=
    warning; operators can opt out.
 5. **Deeplinks and content.** A `deeplink` is an in-app route of the enrolled origin; no external URL is ever
-   opened from a push. Notification endpoints carry a `sensitive` flag (operator-set, default off): for a sensitive
+   opened from a push. Notification endpoints carry a `sensitive` flag (operator-set, default off, owner decision
+D-30): for a sensitive
    endpoint the push shows a neutral text and the content only in the app. The opt-in screen states that shown
    notifications are readable by apps with notification-listener access, and by Android's notification history.
 6. **Android constraints.** A UnifiedPush broadcast is not an exemption for starting a foreground service from the
@@ -496,23 +531,35 @@ debug build) is a G0 deliverable **before** native work; today only the tag-trig
 
 The broker that hands out voice tickets and the brain behind the audio pipeline are two things in the AI-Assistant
 plugin ([ADR-0010](adr/0010-voice-home.md), [assistant-platform.md](assistant-platform.md)); the audio pipeline stays;
-the wall dashboard becomes a client of the broker. Phone side:
+the wall dashboard becomes a client of the broker. The dispatch component stays inside the external voice
+pipeline, unchanged. Phone side:
 
-* The voice entry shows only while the capability `voice_assistant` is active for the enrolled origin.
+* The voice entry shows only while the capability `voice_assistant` is active for the enrolled origin (the
+  capability flag table ships with A2, so I6 needs I2).
 * The app requests a ticket: `aud: "voice-session"`, `typ`, `device_id`, `user`, `exp` <= 60 s to connect, single-use
-  `jti`, signed with its own key (not the PIN key), connection over `wss` only. The WebSocket goes directly to the
-  voice server; the plugin router does not carry WebSockets.
+  `jti`, signed with its own key (not the PIN key), connection over `wss` only. `user` is the session's user and
+  `device_id` the `device_id` tag of the presenting web session (set by `POST /api/devices/self/sessions`); a
+  session without a device tag gets no phone ticket, and request bodies never set `user` or `device_id`. The
+  WebSocket goes directly to the voice server; the plugin router does not carry WebSockets.
 * **Single use is enforced by the issuer.** The voice server presents the ticket to the assistant plugin
   (`POST …/voice/sessions {ticket}`); the plugin verifies signature, `aud` and `exp`, consumes the `jti` in its own
   table (conditional insert, cluster-safe) and returns a voice-session handle. The voice instance additionally
   accepts only tickets whose `device_id` equals its own client id. The public key is served at
   `GET /api/plugins/<assistant>/voice/jwks` (key id, rotation with overlap); the private key sits in Vault and is
   readable by installed plugins, which the trust model states (security-model section 1, statement 1).
-* **Identity.** For an enrolled phone the voice-session handle is bound to `on_behalf_of = <ticket user>`: a
-  per-user conversation, transcripts owned by that user. Tool risk in voice sessions is capped at `read`; a write
-  call ends as "approval pending, open the app". Tablets and home-automation clients get tickets bound to their
-  tablet `client_id` and stay `none` / house level, with short transcript retention (default 7 days). Owner
-  decision D-18 (default: yes).
+* **Identity in I6 (owner decision D-28).** In I6 an enrolled phone is one more client of the existing voice
+  pipeline, at house level, like a wall tablet. The ticket and its consumption by the issuer authenticate device
+  and user to the voice server from I6 on. The pipeline's brain stays where it is until the voice channel
+  switches to the plugin endpoint.
+* **Stated risk until the switch.** A phone has the rights of a wall tablet. Mitigations: a ticket only for a web
+  session tagged with an enrolled device; the device unlocked (section 11.3, keyguard); push-to-talk; no PIN
+  elevation on phones; backend reachability as D-2 decides.
+* **Identity from the switch (I11 / H4).** The voice-session handle issued since I6 is used by the plugin's brain
+  from the switch on. Then the session runs `on_behalf_of = <ticket user>`: a per-user conversation, transcripts
+  owned by that user, tool risk capped at `read`. A write call creates **no approval**; the voice answer says
+  "open the app" and the user starts the action there. Owner decision D-18 (default: yes), applying from the
+  switch. Tablets and home-automation clients get tickets bound to their tablet `client_id` and stay `none` /
+  house level, with short transcript retention (default 7 days).
 * **External gate for I6, in full.** (1) the push-to-talk message in the voice protocol; (2) ticket verification
   and the JWKS fetch on the voice side; (3) one server-side voice client instance per device **or** a multi-client
   voice server. Item 3 is deployment work outside these repositories with its own owner (D-12); the first phones use
@@ -587,16 +634,19 @@ screen) are unchanged.
 
 A user, a plugin and an agent call the same API. A user calls it over HTTP with a session; a plugin through
 `ctx.devices`, which stamps `plugin:<own id>`; an agent through the core tools `device_request` and
-`device_request_status`, which the tool broker runs as a delegated identity (`actor = agent:<id>`, `on_behalf_of =
-user:<name>` or `none`). The delegated credential is an in-process act-as handle that never leaves the process
-([ADR-0004](adr/0004-principal-model.md)). The consent allow-list names actors, never asserted strings, and an agent
-can never exceed the user it acts for. With `on_behalf_of = none`, `medium` and `high` capabilities are refused
+`device_request_status`, which the tool broker runs as a delegated identity (actor `agent:<id>`, `on_behalf_of` =
+the human's bare username or `none`). The delegated credential is an in-process act-as handle that never leaves the
+process ([ADR-0004](adr/0004-principal-model.md)). The consent allow-list names actors, never asserted strings, and
+an agent can never exceed the user it acts for: a grant to an agent serves only requests on behalf of the device's
+owner (section 7.2). With `on_behalf_of = none`, `medium` and `high` capabilities are refused
 (section 5.3). Agent accounts: [ADR-0005](adr/0005-agent-identity.md); one audit envelope across devices, tools,
 secrets and approvals.
 
 ## 13. Privacy and security summary
 
-Finding ids: security review C*/H*/M*/L*; architecture review A-B*/A-M*/A-m*; second round S2-*/A2-*.
+Finding ids: security review C*/H*/M*/L*; architecture review A-B*/A-M*/A-m*; second round S2-*/A2-*. The third
+round (S3-*, A3-*) is mapped in [security-model.md, Appendix C](security-model.md#appendix-c-review-3-finding-map);
+the rows below that carry third-round ids name the sections of this part.
 
 | Finding | Addressed in |
 |---|---|
@@ -650,11 +700,20 @@ Finding ids: security review C*/H*/M*/L*; architecture review A-B*/A-M*/A-m*; se
 | A-m10 `ctx.requester()` | 5.3 |
 | A-m11 wake word narrowing | 1, 2 |
 | A-M8 voice homes | 4, 11.1 |
+| S3-H2 device-owner predicate | 7.2, 8 step 2, 12 |
+| S3-M2 request ownership, reply key | 5.2, 5.3, 8 |
+| S3-M5, A3-m6 rollback, late join, disabled accounts | 5.7 |
+| S3-H3, A3-M6, S3-M6 phone voice in I6 | 11.1, 14 (D-28) |
+| S3-L7 plugin actor grants | 7.2 |
+| S3-L9 long-poll waits | 5.2 |
+| A3-M1 A1 as its own release | 5, 5.7, 14 |
+| A3-m1, A3-m2, A3-m15, A3-m16 noise list, heartbeat index, visibility predicate, `devices.username` | 5.4, 5.2, 5.6, 5.1 |
+| A3-m7, A3-m8, A3-m19 D-12 timing, G0 gates, dispatch | 16, 14, 11.1 |
 
 ## 14. Increments for this part
 
-Integrated plan, dependencies and verification: [index.md](index.md). Core releases for this part: **A1** (with I1)
-and **A2** (with I2); `min_core_version` of the `device-bridge` plugin is A1 for I1 and A2 for I2. Every increment:
+Integrated plan, dependencies and verification: [index.md](index.md). Core releases for this part: **A1** (a
+release of its own, released when merged; first used by I1) and **A2** (with I2); `min_core_version` of the `device-bridge` plugin is A1 for I1 and A2 for I2. Every increment:
 own branch per repo, tests, CI green, CodeQL before the PR, independent review, release per Lyndrix rules, one
 merge = one deploy and a check; core changes reach production only after sign-off.
 
@@ -679,17 +738,17 @@ merge = one deploy and a check; core changes reach production only after sign-of
 | G0-6 | Wi-Fi name permission set on Android 13 and 14; activity and step APIs without Play Services | values returned | capability not offered |
 | G0-7 | Crypto: P-256 ECDH, HKDF, AES-GCM with the core's declared dependencies (`pycryptodome`; `cryptography` is not declared in the core requirements) and RFC 8291 in the plugin | round trip with a reference implementation | add a declared dependency (release A2) |
 | G0-8 | Credential backup/restore on a new phone | decrypt fails, re-enroll works | adjust backup rules |
-| G0-9 | ntfy publish rights: the core publishes with its own token, anonymous publishing is denied, UnifiedPush delivery still works | delivery works | accept anonymous publishing to push topics and state it (9.3) |
+| G0-9 | ntfy publish rights: the core publishes with its own token, anonymous publishing is denied, UnifiedPush delivery still works. Test server: a throwaway push server with authentication on a development host, defined in the spike branch by the implementation team; never the production server | delivery works | accept anonymous publishing to push topics and state it (9.3) |
 | G0-10 | Framework version decision: stay on 7.x with a written risk note, or move to a patched release and configure the trusted origin | decision recorded; native origin check works either way | n/a (a move goes only to a patched release) |
 
-Also in G0: app PR CI, tag app 0.3.0 after an SSO test, ADR-0001 to ADR-0004 accepted.
+Also in G0: app PR CI, tag app 0.3.0 after an SSO test, ADR-0001 to 0003 confirmed against the results.
 
 | Increment | Scope and repos | Entry gate | Exit criteria | Tests |
 |---|---|---|---|---|
-| **I1** push to phone | **core release A1** (section 5.7); `device-bridge` 0.1 (`min_core_version` = A1; ntfy transport, `app_push`, encrypted payloads and wakes); app `DeviceBridge` (`getCapabilities`, Keystore storage, `PushService`, enrollment, native confirmations for `setServerUrl` and enrollment, native main-frame and origin check); UI device list, per-endpoint push mute; `notification:routed` on the sensitive list; static capability `push` only | G0 passed; ntfy owner named; push-server hardening done before the production rollout | a real encrypted notification on the reference phone, read state synced, enrollment and revoke work; device keys expire; **mixed-version test on the HA bench: enrollment refused until every instance runs A1** | server simulator, Robolectric (receiver, key store), device checklist (Doze, offline, ntfy down), mixed-version test |
+| **I1** push to phone | uses **core release A1** (section 5.7; released on its own when merged); `device-bridge` 0.1 (`min_core_version` = A1; ntfy transport, `app_push`, encrypted payloads and wakes); app `DeviceBridge` (`getCapabilities`, Keystore storage, `PushService`, enrollment, native confirmations for `setServerUrl` and enrollment, native main-frame and origin check); UI device list, per-endpoint push mute; `notification:routed` on the sensitive list; static capability `push` only | for the device-bridge plugin, the app and turning on enrollment: G0 push items (G0-1, G0-3, G0-8, G0-9) passed, G0-10 decided; ntfy owner named; push-server hardening done before the production rollout | a real encrypted notification on the reference phone, read state synced, enrollment and revoke work; device keys expire; **mixed-version test on the HA bench: enrollment refused until every instance runs A1** | server simulator, Robolectric (receiver, key store), device checklist (Doze, offline, ntfy down), mixed-version test |
 | **I2** consent and location | **core release A2**: grants, asynchronous request queue with long-poll, sealed response, audit with one chain per device and anchors, `ctx.devices`, `device_capability_flags`; per-device push preferences and quiet hours; status list, native grant settings, `ask` and `auto` | I1 | revoke/offline/denied/rate-limit matrix green on simulator and device; **an `ask` request answered after 2 min succeeds**; origin switch plus re-enroll carries no grant and requests from the new origin are refused; `none` requests for medium/high refused; no value in logs, bus table or backups | simulator (races, revoke in flight), security tests of security-model section 11, device checklist |
 | **I2b** more sensors | battery, network, Wi-Fi name, activity, steps; typed schemas in `device-bridge` | I2, G0-6 | each sensor with its permission flow | as I2 |
-| **I6** voice on phone | voice screen, ticket client, shared audio package; in the assistant plugin: ticket verification endpoint, JWKS, session handles; repos: ai-assistant, wall-dashboard, app, UI, plus the external voice stack | I1 and I3b (not all of I3); **external gate in full** (11.1): push-to-talk message, ticket verification and JWKS fetch, per-device voice instance or multi-client server (owner D-12) | a voice turn on the phone at read level in the user's own conversation | contract test of the ticket (incl. replay across instances), device checklist |
+| **I6** voice on phone | voice screen, ticket client, shared audio package; in the assistant plugin: ticket verification endpoint, JWKS, session handles (used by the plugin's brain only from I11 / H4); the phone is one more client of the existing voice pipeline at house level (D-28); repos: ai-assistant, wall-dashboard, app, UI, plus the external voice stack | I1, I2 (capability flag table) and I3b (not all of I3); **external gate in full** (11.1): push-to-talk message, ticket verification and JWKS fetch, per-device voice instance or multi-client server (owner D-12) | a voice turn on an enrolled, unlocked phone through the existing brain at house level; a replayed ticket is refused; a session without a device tag gets no phone ticket; voice over the keyguard shows the native unlock screen | contract test of the ticket (incl. replay across instances), device checklist |
 | **I7** assistant role | native assist components, capability-driven enabling with hysteresis and opt-out, native keyguard screen, hint and deep link; needs the flag table from A2 | G0-4 result, I2, I6 | variant A: listing appears and disappears with the capability; over the keyguard no WebView starts; variant B: not-configured state | Robolectric (component enabling, hysteresis), device checklist |
 
 ## 15. Later, not designed further
@@ -710,9 +769,11 @@ Also in G0: app PR CI, tag app 0.3.0 after an SSO test, ADR-0001 to ADR-0004 acc
 | D-4 | Scheduled location? | Not in v1 |
 | D-5 | Background `auto` or `ask`? | `ask` default, `auto` explicit opt-in |
 | D-6 | PIN elevation on phones? | Not in v1 |
-| D-12 | Owner of ntfy, of the other operated services, of the encrypted backups and of the per-device voice instances? | One named owner before the I1 production rollout (ntfy); the voice instances and backups before the I3c rollout |
+| D-12 | Owner of ntfy, of the other operated services, of the encrypted backups and of the per-device voice instances? | One named owner each: ntfy before the I1 production rollout; voice instances before I6; runtime, proxy and backups before the I3c rollout |
 | D-13 | Location data to the third-party model provider? | Only coarse summaries, opt-in per person |
 | D-15 | Reference phone (model, Android version) and who runs the on-device tests? | **G0 entry item**: the owner's phone, written checklist; the implementation team builds the spike, the owner runs it |
-| D-18 | Phone voice runs in the name of the phone's user (own conversation, read level) instead of house level | Yes |
+| D-18 | Phone voice runs in the name of the phone's user (own conversation, read level, a write call creates no approval) instead of house level, from the switch of the voice channel to the plugin endpoint (I11 / H4) | Yes, from the switch |
 | D-19 | Voice over the lock screen | Off in v1 (native unlock screen) |
 | D-24 | Voice instances: one per phone for the first phones, or a multi-client voice server first | One per phone |
+| D-28 | Phone voice in I6: through the existing voice pipeline at house level like a tablet; per-user behaviour (D-18) from the switch to the plugin endpoint. Alternatives: a minimal plugin brain already in I6 (read-level platform tools only, no house control until I4b), or phones wait for I11 | Existing pipeline, house level |
+| D-30 | Infrastructure notifications in pushes: show content, or neutral text by default for infrastructure endpoints | Show content (`sensitive` off by default) |

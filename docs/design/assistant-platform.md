@@ -1,12 +1,14 @@
 # Assistant Platform: the AI-Assistant plugin as a self-hosted chat platform
 
-> **Status: design proposal, revision 2.1. Reviewed, not implemented.**
+> **Status: design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker;
+> implementation starts after the owner's approval. Not implemented.**
 > Written 2026-12-12 against `origin/main` of lyndrix-core (API 1.15.0), the AI-Assistant plugin 0.5.1
 > (runner image 0.2.0), the IaC Orchestrator 1.10.1, the wall-dashboard plugin 0.4.0 and the
 > discord-notifier plugin. Revision 1 was reviewed by an independent security and an independent
-> architecture review (section 12). Revision 2.1 applies the second round of both reviews as decided by the
-> supervisor; the map from review-2 findings to sections is in
-> [security-model.md, Appendix A](security-model.md).
+> architecture review (section 12). Revisions 2.1 and 2.2 apply the second and third rounds of both reviews as
+> decided by the supervisor; the map from review-2 findings to sections is in
+> [security-model.md, Appendix B](security-model.md#appendix-b-review-2-finding-map), the map for review 3 in
+> [Appendix C](security-model.md#appendix-c-review-3-finding-map).
 > Part of the document set described in [index.md](index.md), which also holds the integrated phase plan,
 > verification and operations. Decision records: [ADR-0006](adr/0006-secret-references-and-broker.md),
 > [ADR-0007](adr/0007-assistant-placement.md), [ADR-0008](adr/0008-execution-backend.md),
@@ -143,7 +145,7 @@ heartbeat on the database clock, orphan sweep under a lease).
 |---|---|
 | `id` (uuid), `kind` | `chat` · `task` · `coding` |
 | `conversation_id`, `workspace_id`, `task_id` | context; `workspace_id` nullable for chats without a workspace, `task_id` nullable |
-| `actor`, `on_behalf_of`, `channel` | principal envelope (`agent:<profile>`, `user:<name>` or none, `web`/`app`/`voice`/`gateway:<id>`/`schedule`/`openai:<client>`) |
+| `actor`, `on_behalf_of`, `channel` | principal envelope (actor `agent:<profile>`; `on_behalf_of` = a bare username or none; channel `web`/`app`/`voice`/`gateway:<id>`/`schedule`/`openai:<client>`) |
 | `status` | `queued` → `running` ⇄ `waiting_approval` → `succeeded`/`failed`/`cancelled`; `interrupted` (runner lost, resumable) |
 | `owner_instance`, `owner_incarnation`, `claim_token`, `claimed_utc`, `heartbeat_utc` | claim and fencing, DB clock |
 | `cancel_requested` (bool), `resume_ref` | cooperative cancel; SDK session id for `resume` from the transcript store |
@@ -215,7 +217,7 @@ class ExecutionBackend(Protocol):
     async def ensure_volume(self, scope: VolumeScope) -> VolumeRef # per-workspace or ephemeral per-run volume, idempotent
     async def delete_volume(self, ref: VolumeRef) -> None
     async def start(self, spec: RunSpec) -> RunHandle              # image digest, kind, limits, volume, per-run network, env file
-    async def attach(self, handle: RunHandle) -> BridgeChannel     # channel opened by the worker to this container (4.6)
+    async def attach(self, handle: RunHandle) -> BridgeChannel     # engine attach/exec stream or per-run Unix socket (4.6); never a network connection
     async def stop(self, handle: RunHandle, grace_s: int) -> None
     async def status(self, handle: RunHandle) -> RunState
     async def list_active(self) -> list[RunHandle]                 # reconcile after a restart (labels: run id, claim token)
@@ -274,7 +276,9 @@ not take over the workspaces of another host.
 
 **Egress proxy.** One proxy container per runner host, started and configured by the plugin. It is the
 agent container's only way out: it is attached to each run's internal network (or to one internal network
-with inter-container traffic disabled, only the proxy port reachable) and to an egress network.
+with inter-container traffic disabled, only the proxy port reachable) and to an egress network. It is the only
+peer on an agent network, and agent containers reach it only on its proxy port. The core container never joins
+an agent network, and the bridge listens on no network interface (4.6), so the proxy cannot reach a bridge.
 
 * **Credential injection (reverse-proxy mode).** The agent addresses `http://egress-proxy/<route>/…`;
   the proxy terminates the request, adds the credential and opens TLS upstream. Routes: `model` (the
@@ -292,8 +296,9 @@ with inter-container traffic disabled, only the proxy port reachable) and to an 
   cluster ranges, or on the operator deny-list. The deny-list always contains the addresses of the platform's
   own API, the secret store, the database, the push server and the container hosts.
 * **Model route.** Only the messages and token-count endpoints are forwarded; the `model` field must be on
-  the profile's allowed-model list. Spend is **reserved** before forwarding from `max_tokens` and the
-  model's price (a conditional counter in the shared DB that refuses when spent + reserved would exceed the
+  the profile's allowed-model list. Spend is **reserved** before forwarding from `max_tokens` plus an input
+  estimate (request size ÷ 3 bytes per token, or the token-count endpoint) and the model's price (a conditional
+  counter in the shared DB that refuses when spent + reserved would exceed the
   cap), and settled from the response usage afterwards; a broken or aborted stream is charged the full
   reservation. Rollups go to `ai_usage_daily` through the runner (section 9.4).
 * **Model credential kinds (D-11 does not gate I3).** The proxy substitutes a header for either kind (API
@@ -363,7 +368,10 @@ sessions to external storage": `session_store` in the Python options, required m
 * The in-container bridge implements the adapter by forwarding `append` and `load` over the bridge channel.
   The runner worker writes **`ai_run_transcripts`** in the plugin DB: `(conversation_id, sdk_session_id,
   seq)` unique, `run_id`, `entry` (JSON), `created_utc`. The table is append-only; the worker stamps
-  `run_id` and `seq` (the bridge cannot choose them) and inserts with the fencing predicate of 4.2.
+  `run_id`, `seq`, `conversation_id` and the `sdk_session_id` scope from the channel's run (the bridge cannot
+  choose them) and inserts with the fencing predicate of 4.2. Appends are capped per run (count and bytes).
+  The worker never writes a human-role message (`ai_messages.role = user`) from a bridge event; human turns
+  come only from the API.
 * A resume on any runner loads the entries from the table into a fresh container. The agent cannot rewrite
   history: the config directory is on tmpfs inside the container and is discarded with it.
   Residual, stated: the bridge is inside the run's trust zone (4.6), so a compromised run can **append** forged
@@ -384,13 +392,25 @@ sessions to external storage": `session_store` in the Python options, required m
 Everything inside a run container is one trust zone, the in-container bridge included: the agent shares its
 uid and can kill or replace the bridge process. The **runner worker** is the boundary.
 
+* **Channel transport.** The bridge channel runs over the container engine's attach/exec stream or over a
+  Unix socket on a per-run tmpfs mount shared only with the worker. The bridge listens on no network
+  interface. The core container never joins an agent network. The egress proxy is the only peer on an agent
+  network, and agent containers can reach it only on its proxy port (4.3). (Today the runner joins
+  the core's container network so the plugin reaches the bridge by container name; per-run containers drop
+  that.)
 * **Run identity from the channel.** The worker starts the container (labels: run id, claim token) and
   opens the bridge channel to it. It takes `run_id` from that channel and ignores any run id in a bridge
   message.
 * **Per-run bridge token, proven by challenge.** The worker generates one bridge token per run at start
   and places it into that container only (env file on tmpfs or the Docker API). On every channel open the
   worker sends a fresh nonce and the bridge answers `HMAC-SHA-256(token, nonce ‖ run_id)`. The worker never
-  sends the token itself, so a fake bridge learns nothing reusable.
+  sends the token itself. From I3c the bridge runs as PID 1, is non-dumpable and removes the token file after
+  start. A replacement bridge therefore acts at most as its own run and learns nothing usable for another run.
+* **Pulled into I3a, on the shared runner.** The HMAC challenge (the worker stops sending the bridge token)
+  and "a tool call is accepted only for a session whose turn the worker is currently driving" ship in I3a.
+  **Residual until I3c (stated):** all sessions share one runner container, so an agent that replaces the
+  shared bridge can act for another session that is active at the same moment. Per-run containers (I3c)
+  close it ([security-model.md §2](security-model.md#2-principal-model)).
 * **No container-to-container traffic.** Per-run network, or inter-container traffic disabled with only the
   proxy port reachable (4.3). A run cannot reach another run's bridge, and the worker never connects to a
   container it did not start for that run.
@@ -416,9 +436,21 @@ with the bridge is equivalent to a model tool call of **its own run** and passes
 worker's run binding (4.6), not the bridge, is what prevents acting for another run. `LYNDRIX_API_KEY` and
 `LYNDRIX_API_URL` leave the runner in I3a.
 
-**Tool source per increment.** In I3a and I3b the broker takes its descriptors from today's hard-coded
-catalog (`app/logic/mcp/catalog.py`), wrapped as descriptors with the same names. From I4 on the
-descriptors come from the registry (5.2).
+**Tool source per increment.** In I3a and I3b the catalog's `Tool` classes (`app/logic/mcp/catalog.py`) run
+**as code inside the broker**, under their existing names. Descriptor rules (one route, path allow-list,
+mandatory `permission`) apply from I4. In I3a and I3b:
+
+* Each wrapped tool carries its permissions from a **mapping table reviewed in I3a**: the tool's
+  `permissions` tuple checked against what the routes it calls enforce. The act-as scopes are that list. A
+  tool without a mapping is not offered.
+* A tool that makes several requests mints one act-as handle per request (5.4 step 7).
+* The one public-route tool (readiness, `lyndrix_ready`) is called without a handle.
+* **Until `ai_approvals` exists (I3b), write tools run only with `dry_run: true`, forced by the broker.** The
+  in-memory bridge approval is not a broker approval: it lives in the agent-controlled zone. Consequence:
+  between the I3a and I3b plugin releases the assistant can preview but not execute deploys, rollouts and
+  plugin upgrades; the UI and the existing MCP path are unaffected.
+
+From I4 on the descriptors come from the registry (5.2).
 
 **No descriptors → not callable.** A plugin without `ai_tools_route` offers no tools; there is no
 "plain REST" fallback. Its `ai/INSTRUCTIONS.md` stays readable documentation. Systems outside Lyndrix are
@@ -436,15 +468,22 @@ fields; **descriptor validation is done by the broker**.
 `GET /api/ai/tools` → `{generated_at, publishers: [{id, version, status, tool_prefix, tools_url}]}`, with
 one entry `core` (`tool_prefix: "lyndrix"`). The broker fetches `tools_url`, validates, and caches per
 `(publisher id, version)`. A fetch or validation failure means the publisher's tools are not offered (fail
-closed). The broker refuses a second publisher of an already used `tool_prefix`.
+closed). The prefixes `lyndrix` (core) and `assistant` (this plugin) are reserved. On a `tool_prefix` conflict
+between two plugins, both are refused and an admin notification is raised (the result does not depend on load
+order).
 
 **Global tool name** = `<tool_prefix>_<name>` (for example `lyndrix_health`, `iac_deploy_service`). The 20
 existing names already follow this pattern (prefixes `lyndrix`, `iac`, `monitoring`, `registry`, `itsm`).
-The AI-Assistant plugin publishes its own tools (secret request and status, memory, approval status) under
-the prefix `assistant`.
+The AI-Assistant plugin publishes its own tools under the prefix `assistant`: `assistant_secret_request`,
+`assistant_secret_status`, `assistant_approval_status` and the memory tools.
 
 **Core tools at the start** (allow-listed in core code): readiness, health, cluster, plugin list, AI plugin
-index and guide, plugin operations, plugin upgrade, `device_request`, `device_request_status` (5.8).
+index and guide, plugin operations, plugin upgrade, `device_request`, `device_request_status` (5.8). The core
+descriptors for plugin upgrade and plugin operations are `destructive` (they change the trust base); they are
+never offered to `none`, voice or gateway profiles. If the plugin-guide tool is kept in I4, the core route it
+needs ("guide of plugin X") is on the core allow-list. Release B ships this tool surface (manifest fields,
+index route, core descriptor list) unused until I4; I4 needs no further core release. The device tools are
+published by the first core release that contains both A2 and the tool surface.
 
 | Field | Type | Rules |
 |---|---|---|
@@ -453,7 +492,7 @@ index and guide, plugin operations, plugin upgrade, `device_request`, `device_re
 | `input_schema` | JSON Schema subset | object, typed properties, `additionalProperties: false`; depth ≤ 4; size ≤ 8 KiB |
 | `route.method` | enum | `GET` · `POST` · `PUT` · `PATCH` · `DELETE` |
 | `route.path` | string | relative, normalised; under the publisher's own prefix (`/api/plugins/<declaring id>/`); for the core only paths on the core's allow-list in code; `{param}` placeholders filled from arguments and URL-encoded; the broker refuses anything else |
-| `permission` | string | **mandatory**; the permission the route checks; the broker refuses descriptors without it and checks it up front against the delegated identity |
+| `permission` | non-empty list of strings | **mandatory**; the permissions the route checks, in full; the act-as scopes equal this list; the broker refuses descriptors without it (or with an empty list) and checks it up front against the delegated identity |
 | `subject` | enum | `agent` (default) · `on_behalf_of`: the route reads `identity.subject` for ownership or authorship (5.4) |
 | `risk` | enum | `read` · `write` · `destructive`; may only raise the method floor |
 | `dry_run` | bool | the route supports `?dry_run=true` and echoes `dry_run: true` |
@@ -473,9 +512,12 @@ index and guide, plugin operations, plugin upgrade, `device_request`, `device_re
 3. **A tool is one route.** Preview logic and result shaping live in the owning route: a dry run is
    `?dry_run=true` on that route and counts only if the response echoes `dry_run: true`, otherwise the
    broker reports a failure; where the normal response is too large, the owner adds an agent-facing route.
-   The broker has no local dry-run or shaping mode. Known cases decided per tool in I4: the plugin upgrade
-   preview (today computed without a request), job logs (today tailed and filtered in the catalog), the
-   plugin list (today reshaped in the catalog).
+   The broker has no local dry-run or shaping mode. **Seven** of today's 20 catalog tools are not one route;
+   each is decided per tool in I4. Shaped results: `lyndrix_plugins`, `iac_jobs`, `iac_job_logs`,
+   `monitoring_status`. Branching between two paths: `lyndrix_plugin_operations`. Two calls, the second to a
+   URL taken from a plugin manifest: `lyndrix_plugin_guide`. A local preview plus two calls:
+   `lyndrix_plugin_upgrade`. `iac_job_logs` and `lyndrix_plugin_upgrade` need two permissions each, which the
+   `permission` list covers.
 4. **Approval binding** (5.5).
 5. **Approvers** are authenticated Lyndrix users holding the right; gateway identities must be mapped and
    may decide only `gateway_approvable` tools; app-push approvals open the web view (5.6).
@@ -486,14 +528,15 @@ index and guide, plugin operations, plugin upgrade, `device_request`, `device_re
 8. **Schema enforcement**: arguments are validated against `input_schema` before policy; unknown keys
    are an error; the validated bytes are what the route receives.
 9. **Profiles select tool groups**; a voice or house profile sees a handful of tools, never a full catalog.
-10. **Adopter review** (each I4 adopter): every descriptor names its `permission`; a delegated identity
+10. **Adopter review** (each I4 adopter): every descriptor names its `permission` list; a delegated identity
     without that permission gets 403 **from the route itself**; descriptors with `subject: on_behalf_of`
     read `identity.subject`; arguments marked `secret_sink` are neither stored readably nor echoed.
 
 ### 5.4 Broker sequence for one tool call
 
 The broker runs in the process that calls the route: for a run, the runner worker that owns it; for an
-MCP caller, the instance that received the request.
+MCP caller, the instance that received the request (for an approved MCP write call: the instance that records
+the decision, 5.7).
 
 1. The model emits `mcp__lyndrix__<tool>(args)`; the bridge handler emits `tool_call_requested`.
 2. The runner worker attaches the channel's run id (4.6) and its claim token; a fenced or finished run is
@@ -503,20 +546,28 @@ MCP caller, the instance that received the request.
 4. **Policy**: the profile's tool groups and the workspace tool policy allow the tool; the user right
    check (`on_behalf_of` holds `permission`) and the agent right check; the risk rule (allow / ask / deny per
    profile, workspace and channel). With `on_behalf_of = none` every tool of risk ≥ write needs an approval;
-   voice-session runs are capped at `read` (10.4).
+   voice-session runs (from the switch to the plugin endpoint, 10.4) are capped at `read`, and a write call
+   from them creates no approval.
 5. **Approval / elevation**: compute `approval_hash`; if a decision is needed, create or match an
    approval (5.5) and pause. `elevation: pin` requires a PIN ticket; while PIN elevation is not in use
-   (part 1) such tools are not offered.
+   (part 1) such tools are not offered. Critical assistant actions use approvals bound to the arguments in
+   v1; PIN elevation for the assistant comes later, when the PIN path is in use end to end (owner decision
+   D-31).
 6. **Secret substitution** (section 6): references in arguments are resolved for matching `allowed_uses`
    only.
 7. **Call**: the plugin obtains an **in-process act-as handle** from the core:
-   `ctx.service_accounts.act_as(agent, on_behalf_of, scopes=[permission])` (core release B,
-   [security-model.md, section 2](security-model.md)). The handle is an opaque random value in a
-   process-local map, single use, TTL ≤ the call timeout, resolved by `authenticate_request`; it never
-   leaves the process and no row is written. Only the plugin that owns the agent account can mint it. The
-   broker calls the route **in process** through the core's ASGI app, as the MCP backend does today. The
-   route sees `identity.username` = the agent account, `identity.on_behalf_of`, `identity.via_agent = true`,
-   `is_scoped` true and `is_superadmin` false; `identity.subject` (= `on_behalf_of or username`) only on
+   `ctx.service_accounts.act_as(agent, on_behalf_of, scopes=permission)` (the descriptor's permission list
+   from I4; the mapping table's list in I3a and I3b; core release B,
+   [security-model.md, section 2](security-model.md#2-principal-model)). The handle is an opaque random value
+   in a process-local map, TTL ≤ the call timeout, resolved by `authenticate_request`; it never leaves the
+   process and no row is written. **Single use means one HTTP request**: the core resolves it once, marks it
+   used and caches the identity on `request.state`, so a route that authenticates twice in one request works;
+   `ApiIdentity.method = "act_as"`. A tool that makes several requests mints one handle per request, and each
+   counts against the quota. The handle is accepted only from the in-process ASGI client (a scope marker a
+   network request cannot set) and is never logged. Only the plugin that owns the agent account can mint it.
+   The broker calls the route **in process** through the core's ASGI app, as the MCP backend does today. The
+   route sees `identity.username` = the agent account, `identity.on_behalf_of` (a bare username),
+   `identity.via_agent = true`, `is_scoped` true and `is_superadmin` false; `identity.subject` (= `on_behalf_of or username`) only on
    routes whose descriptor says `subject: on_behalf_of`. The route's own permission check runs against the
    delegated identity (`allows(p)` = `p ∈ scopes ∧ agent has p ∧ (on_behalf_of is None ∨ user has p)`).
    A 503 `remote` answer (target pinned elsewhere) → "tool unavailable on this instance", fail closed.
@@ -544,14 +595,15 @@ MCP caller, the instance that received the request.
 Definitions are in [security-model.md, section 6](security-model.md); they are repeated here identically.
 
 ```
-approval_hash = SHA-256( JCS(RFC 8785) {run_id, actor, on_behalf_of, workspace_id, plugin_id, tool,
-                                        plugin_version, method, path_template, args, secret_ref_names} )
+approval_hash = SHA-256( JCS(RFC 8785) {run_id | caller_key_id, actor, on_behalf_of, workspace_id, plugin_id,
+                                        tool, plugin_version, method, path_template, args, secret_ref_names} )
 ```
 
-Arguments are validated against the schema before hashing; `args` contains references, never values; the
-validated bytes are what the route receives.
+`run_id | caller_key_id` is whichever of the two is set. Arguments are validated against the schema before
+hashing; `args` contains references, never values; the validated bytes are what the route receives.
 
-**`ai_approvals`** (created in I3b): `id`, `run_id`, `tool_call_id`, `kind` (`tool` · `builtin`),
+**`ai_approvals`** (created in I3b): `id`, `run_id` (NULL-able), `caller_key_id` (NULL-able; exactly one of
+the two is set: `run_id` for runs, `caller_key_id` for external MCP callers), `tool_call_id`, `kind` (`tool` · `builtin`),
 `approval_hash`, `actor`, `on_behalf_of`, `workspace_id`, `plugin_id`, `tool`, `plugin_version`, `method`,
 `path_template`, `risk`, `required_permission`, `gateway_approvable`, `summary` (rendered by the plugin
 from the validated arguments, never model text), `state`, `decided_by`, `decided_channel`, `decided_utc`,
@@ -564,7 +616,8 @@ States: `pending → approved | denied | expired`; `approved → consumed`.
   the row it rendered; the card shows its first 8 hex characters.
 * **Consumption**: `UPDATE … SET state='consumed' WHERE id=? AND run_id=? AND approval_hash=? AND
   state='approved'`; single use. An approval granted to one run can never be consumed by another run, even
-  for an identical call.
+  for an identical call. For an MCP caller the predicate carries `caller_key_id=?` instead of `run_id=?`
+  (security-model.md section 6).
 * **Re-queue matching**: a re-issued call is matched by `(run_id, tool_call_id)` plus the hash; the
   consumption predicate above decides.
 * An approved approval whose run ended unconsumed is inert: only that run can consume it, and a finished
@@ -592,7 +645,7 @@ listed and revocable in the UI.
 | Web UI | `web-session` identity of a human who holds the tool's right (and the workspace membership) |
 | App push | the notification action opens the app's web view; the approval is posted there with the web session, as in the web UI. The native layer cannot approve, and no device-key approval path will be added |
 | Chat gateway | the sender is mapped (10.1) to a Lyndrix user who holds the right, and the tool is `write` with `gateway_approvable: true`; never `destructive` (D-27); unmapped members cannot approve |
-| Voice | never; voice-session runs are capped at `read` (10.4); elevated runs follow the PIN contract once PIN elevation is in use |
+| Voice | never; voice-session runs are capped at `read` and a write call creates no approval (10.4); elevated runs follow the PIN contract once PIN elevation is in use |
 | OpenAI-compatible endpoint | never (approval, steer and stop are not exposed there) |
 | Agent accounts, HTTP Basic, non-session API keys | never (D-10) |
 
@@ -604,8 +657,11 @@ Two classes of external callers:
 
 | Class | Credential | Behaviour |
 |---|---|---|
-| **Existing clients** (keys an admin registers as legacy MCP clients at the I4 migration) | the key they use today | contract **frozen until H6**: the 20 names, their arguments, the `dry_run` defaults, immediate answers. Calls go through the broker for path confinement and audit, without an approval pause. Accepted risk, stated: such a key sits in an agent process; the risk ends at H6 |
-| **New clients** | a key scoped to `plugin:lyndrix.plugin.ai_assistant:mcp` only (broader or unscoped keys refused), with `expires_at`; preferably a service account of kind `agent` with a fixed owner (then `on_behalf_of` = that owner) | same broker and policy as runs; write tools return `approval_pending {approval_id}` at once; the tool `assistant_approval_status` reports the outcome |
+| **Existing clients**: keys created before the I4 deployment and registered once at the I4 migration; no key can be added later | the key they use today; each listed key gets `expires_at` = the planned H6 date; an extension is an explicit, audited admin action (no fixed day cap, because the external agent stays live until the cut-over) | contract **frozen until H6**: the 20 names, their arguments, the `dry_run` defaults, immediate answers. Their routes are called with the caller's own credential, through the broker's confinement and audit, without an approval pause. The broker forces `dry_run: true` on `lyndrix_plugin_upgrade` unless the inventory H0 shows that the external agent performs real upgrades (owner decision D-29, default: forced). Accepted risk, stated: such a key sits in an agent process; the risk ends at H6 |
+| **New clients** | **must** use an endpoint key (`ctx.service_accounts.issue_key`: reserved kind `endpoint`, allowed path prefix `/api/plugins/lyndrix.plugin.ai_assistant/mcp`) of an account of kind `agent` with a fixed owner (then `on_behalf_of` = that owner), scoped to `plugin:lyndrix.plugin.ai_assistant:mcp` only (broader or unscoped keys refused), with `expires_at`; a human's key is refused by the MCP endpoint whatever its scopes | same broker and policy as runs; a write tool returns `approval_pending {approval_id}` at once; the approval row carries `caller_key_id` instead of `run_id`; the broker executes the call on the instance that records the decision, in the same request as the decision; the client polls `assistant_approval_status` for the result and never re-issues the call |
+
+Device tools (5.8) are not offered to external MCP clients in v1: the reply key is held in the memory of one
+instance, and a status poll that a load balancer routes elsewhere would find no key.
 
 `mcp_tool_groups` maps to risk classes. The 20 existing names are served by their publishers from I4 on
 (core, orchestrator, monitoring, ITSM, entity registry); an alias table covers names whose publisher
@@ -618,13 +674,17 @@ once; `GET /api/devices/requests/{id}?wait=<≤ 25 s>` long-polls. The agent use
 
 | Global name | Route | Behaviour |
 |---|---|---|
-| `lyndrix_device_request` | `POST /api/devices/requests` | the broker creates one ephemeral P-256 key pair per call, sends `reply_pub`, keeps the private key in the memory of its process keyed by `request_id` (TTL = request TTL; never written to a table) and returns `pending {request_id}` |
-| `lyndrix_device_request_status` | `GET /api/devices/requests/{id}?wait=` | the broker long-polls briefly, unseals the response with the held key and returns the result summarised per `sensitivity` (9.3), or `pending` again |
+| `lyndrix_device_request` | `POST /api/devices/requests` | the broker creates one ephemeral P-256 key pair per call, sends `reply_pub`, keeps the private key in the memory of its process keyed by `(conversation_id, on_behalf_of, request_id)` (TTL = request TTL; never written to a table) and returns `pending {request_id}` |
+| `lyndrix_device_request_status` | `GET /api/devices/requests/{id}?wait=` | the broker long-polls briefly, unseals the response with the held key and returns the result summarised per `sensitivity` (9.3), or `pending` again; for any other run it answers `not_found` |
 
-The model polls with the status tool, as with the secret status tool (part 3). If the run moved to another
-worker meanwhile, the key is gone, the result is lost and the agent asks again (rare, stated). The
-in-process client timeout and the cluster drain no longer matter for correctness. For runs with
-`on_behalf_of = none`, medium and high device capabilities are refused (9.3).
+The model polls with the status tool, as with `assistant_secret_status` (part 3). The core answers the GET only
+to the identity whose `(actor, on_behalf_of)` equals the request's (404 for anyone else), and it serves a
+delegated request only when `on_behalf_of` is the device's owner or a D-1 parent confirmed on that device (part
+1, section 8). If the run moved to another worker meanwhile, the key is gone, the result is lost and the agent
+asks again (rare, stated). The in-process client timeout and the cluster drain no longer matter for
+correctness. For runs with `on_behalf_of = none`, medium and high device capabilities are refused (9.3). Both
+tools are published by the first core release that contains A2 and the tool surface of release B, and they are
+not offered to external MCP clients in v1 (5.7).
 
 ### 5.9 External tool connector (I4b)
 
@@ -637,7 +697,17 @@ other tool.
   `allowed_uses`; it never enters a run container.
 * Remote tool descriptions and results are untrusted input; descriptions pass the same length and
   plain-text rules as plugin descriptors.
-* **Risk floor:** every external tool is `write` (approval) until an operator classifies it `read`.
+* **Which fields the remote side controls.** Only `name`, `description` and `input_schema` come from the
+  remote side (with the plugin-descriptor limits). `permission`, `risk`, `subject`, `sensitivity`,
+  `gateway_approvable` and `secret_sink` are operator-set per tool. Remote tools are offered only from an
+  operator allow-list (default: none).
+* **Risk floor:** every external tool is `write` (approval) until an operator classifies it `read`. An
+  operator's `read` classification is bound to a hash of the remote name, schema and description; any change
+  resets the tool to `write` and unlisted.
+* **Per-tool permission.** Each remote tool has its own permission. The remote credential acts as one
+  identity, so the per-tool Lyndrix permission is the only per-person control; the connector's UI says so.
+* **Host rules.** Remote URLs follow the egress proxy's host rules (4.3): `https`, exact host, no redirects,
+  no private ranges unless the operator lists the host.
 * Plan: I4b after I4, before H1 (D-21).
 
 ## 6. Secrets broker (ADR-0006)
@@ -691,8 +761,10 @@ credential-creating paths; a provider who widens them accepts this.
 
 **Who fulfils** (flow details in part 3): only the profile owner fulfils an `agent`-scope request; a
 workspace member with `plugin:lyndrix.plugin.ai_assistant:secrets:provide` fulfils a `workspace`-scope
-request. A request shows "requested in a run started by <channel / unmapped sender>"; hosts not on the
-workspace's egress allow-list are highlighted. A `secret_request` from an `on_behalf_of = none` run needs
+request. **Who may use an `agent`-scope secret:** it is substituted only in runs on behalf of the profile
+owner. In runs on behalf of anyone else, and in `none` runs, it is not usable, unless the owner ticks "usable
+by everyone who can use this profile" in the popup; the popup then states that sentence. A request shows "requested in a run started by <channel / unmapped sender>"; hosts not on the
+workspace's egress allow-list are highlighted. An `assistant_secret_request` call from an `on_behalf_of = none` run needs
 no approval but is marked this way. The fulfiller's own-password check is limited to 5 checks per user per
 day; a match is answered with the generic refusal, revokes all other sessions of that user, notifies the
 user and is audited.
@@ -736,10 +808,11 @@ Limits (settings): 25 MB per file, type allow-list (images, PDF, text/code first
 quota, per-conversation count. Runners fetch attachments through the plugin API with the run's id (never by
 path) and write them into the run's volume. Images and text are passed to the model as input blocks.
 
-**Voice.** Voice turns arrive through the OpenAI-compatible endpoint (section 10.3) with `channel=voice`.
-A phone voice session runs on behalf of the phone's user and its turns appear in that user's own
-conversations (D-18); tablet and home-automation turns appear in the house profile's conversations with
-short retention (10.3, 10.4). The phone side is part 1.
+**Voice.** Voice turns arrive through the OpenAI-compatible endpoint (section 10.3) with `channel=voice`,
+once the voice channel has switched to it (I11 / H4). From that switch a phone voice session runs on behalf of
+the phone's user and its turns appear in that user's own conversations (D-18); tablet and home-automation
+turns appear in the house profile's conversations with short retention (10.3, 10.4). Before the switch the
+existing brain answers phone and tablet turns at house level (D-28). The phone side is part 1.
 
 **Multi-user and family roles.** Plugin roles (manifest `roles`, registry roles, no new core concept):
 `owner`, `adult`, `member`, `guest`, plus the existing plugin admin. Roles map to default profiles, tool
@@ -802,7 +875,8 @@ fencing token, and inserts a fire row with that token before enqueuing; a duplic
 fired".
 
 A schedule runs **`on_behalf_of = <schedule owner>`**. Creating one requires that the owner may use the
-profile. If the owner is disabled or loses a right, the schedule stops at the next tool call (the
+profile, and each fire re-checks that the owner may still use it (removal from the workspace or profile is not
+a permission change). If the owner is disabled or loses a right, the schedule stops at the next tool call (the
 intersection rule refuses it). Migrated schedules get an owner before they are enabled.
 
 `on_behalf_of = none` exists only for unmapped gateway senders (10.1) and per-client endpoint keys
@@ -910,9 +984,9 @@ the notifier keeps its own and the assistant gets the conversational one; neithe
 |---|---|
 | Paths | `POST /api/plugins/lyndrix.plugin.ai_assistant/v1/chat/completions` (SSE when `stream: true`); everything else under `/v1` is 404 |
 | Never exposed | approval, steer, stop, secret requests |
-| Credential | one core service-account key per client, scoped to `plugin:lyndrix.plugin.ai_assistant:openai_client` only (unscoped keys refused), with `expires_at` |
+| Credential | one endpoint key per client (`ctx.service_accounts.issue_key`: reserved kind `endpoint`, allowed path prefix `…/v1/chat/completions`, refused on every other path), scoped to `plugin:lyndrix.plugin.ai_assistant:openai_client` only (unscoped keys refused), with `expires_at` |
 | Mapping | `ai_openai_clients (key_id, profile_id, rate_limit, monthly_cap)`; the key's `key_id` (`ApiIdentity.key_id`) selects exactly one `house_level` profile; the request's `model` and `user` fields do not change the profile or the principal (`on_behalf_of = none`) |
-| Voice sessions | the voice server additionally sends the voice-session handle (10.4) in the header `X-Voice-Session`; the run then uses the handle's principal and profile instead of the client mapping |
+| Voice sessions | from the switch of the voice channel to this endpoint (I11 / H4), the voice server additionally sends the voice-session handle (10.4) in the header `X-Voice-Session`; the handle is accepted only together with the voice server's own `key_id`; the run then uses the handle's principal and profile instead of the client mapping |
 | Limits | requests per minute and concurrent runs per client, monthly cost cap, message size; breaches answer 429 |
 | No runner | the run is queued; if no runner claims it within 10 s the endpoint answers 503 with `Retry-After`; a run interrupted mid-stream ends the SSE with an error chunk; clients must handle both |
 | Transcripts | house clients (tablets, home automation): conversations per client and day in the house profile, short retention (default 7 days); voice sessions of a phone: the phone user's own conversations |
@@ -929,8 +1003,8 @@ The broker issues and consumes tickets for the audio pipeline; the brain is 10.3
 
 | Route | Caller | Result |
 |---|---|---|
-| `POST /api/plugins/lyndrix.plugin.ai_assistant/voice/tickets` | a human session with `plugin:lyndrix.plugin.ai_assistant:voice`, or a kiosk/tablet identity bound to a tablet `client_id` | `{url, ticket, expires_in}`, `Cache-Control: no-store` |
-| `POST /api/plugins/lyndrix.plugin.ai_assistant/voice/sessions` `{ticket}` | the voice server, with a key scoped to `plugin:lyndrix.plugin.ai_assistant:voice_server` | verifies and consumes the ticket, returns `{handle, expires_in, profile}` |
+| `POST /api/plugins/lyndrix.plugin.ai_assistant/voice/tickets` | a human web session with `plugin:lyndrix.plugin.ai_assistant:voice` (a phone ticket only if the session carries a `device_id` tag), or a kiosk identity: an endpoint key mapped to exactly one tablet `client_id` | `{url, ticket, expires_in}`, `Cache-Control: no-store` |
+| `POST /api/plugins/lyndrix.plugin.ai_assistant/voice/sessions` `{ticket}` | the voice server, with its one endpoint key (path prefixes `…/voice/sessions` and `…/v1/chat/completions`; scopes `plugin:lyndrix.plugin.ai_assistant:voice_server` and `plugin:lyndrix.plugin.ai_assistant:openai_client`) | verifies and consumes the ticket, returns `{handle, expires_in, profile}` |
 | `GET /api/plugins/lyndrix.plugin.ai_assistant/voice/jwks` | public | the ticket verification keys (key id, rotation with overlap) |
 
 **Ticket contract** (decisions, part 1):
@@ -939,7 +1013,7 @@ The broker issues and consumes tickets for the audio pipeline; the brain is 10.3
 |---|---|
 | signing key | own Ed25519 key stored via `ctx.secrets`, not the PIN key; public keys at `voice/jwks` with `kid`; a new key is published before it signs and the old one stays listed until its last ticket expired |
 | `aud` / `typ` | `voice-session` / `voice-session+jwt` |
-| `device_id` (or tablet `client_id`), `user` | who connects from where |
+| `device_id` (or tablet `client_id`), `user` | who connects from where: `user` is the session's user; `device_id` is the `device_id` tag of the presenting web session (`user_api_keys.device_id`, set by `POST /api/devices/self/sessions`), and an untagged session gets no phone ticket; a tablet's `client_id` comes from the kiosk key's mapping (key id → `client_id`, owned by this plugin). Request bodies never set `user`, `device_id` or `client_id` |
 | `exp` | ≤ 60 s to connect |
 | `jti` | single use, **consumed by the issuer** |
 | transport | the client sends it in the first `wss` message, never in a URL; the WebSocket goes directly to the voice server (the plugin router carries no WebSockets) |
@@ -952,14 +1026,23 @@ tickets whose `device_id` equals its own client id. The voice server may verify 
 the JWKS before the call; the consumption is what counts.
 
 **Voice-session handle.** The plugin returns an opaque handle, stored hashed in **`ai_voice_sessions`**
-(`handle_hash`, `device_id`, `client_id`, `on_behalf_of`, `profile_id`, `expires_utc`), bound to the voice
-server's key, valid for the voice session (idle expiry). The profile is the user's voice profile (role
-default, section 7) for a phone and the client's house profile for a tablet. The voice server sends the
-handle with every brain call (10.3).
+(`handle_hash`, `device_id`, `client_id`, `on_behalf_of`, `profile_id`, `key_id`, `expires_utc`), bound to the
+voice server's key: it is accepted only together with that `key_id`. It expires after the idle timeout and in
+any case after an absolute lifetime (default 30 min), and it is revoked with its device, its user
+(`disabled_at`) and the voice server's key. The profile is the user's voice profile (role default, section 7)
+for a phone and the client's house profile for a tablet. The voice server sends the handle with every brain
+call (10.3).
 
-| Device | Principal of the handle | Limits |
+**Phones in I6 (owner decision D-28).** The handle is issued from I6 on, but the plugin's brain uses it only
+from I11 / H4, when the voice channel switches to the plugin endpoint. In I6 an enrolled phone is one more
+client of the existing voice pipeline, at house level, like a wall tablet; the existing brain answers. Stated
+risk until the switch: a phone has the rights of a wall tablet. Mitigations: a ticket only for a web session
+tagged with an enrolled device, the device unlocked, push-to-talk, no PIN elevation on phones, backend
+reachability as D-2 decides.
+
+| Device | Principal of the handle (from the switch, I11 / H4) | Limits |
 |---|---|---|
-| Enrolled phone | `on_behalf_of = <ticket user>` (D-18): per-user conversation, transcripts owned by that user | tool risk capped at `read`; a write call ends as "approval pending, open the app" |
+| Enrolled phone | `on_behalf_of = <ticket user>` (D-18): per-user conversation, transcripts owned by that user | tool risk capped at `read`; a write call creates **no approval**: the voice answer says "open the app" and the user starts the action there |
 | Tablet, home-automation client | `on_behalf_of = none`, `house_level` profile | as 8.3; transcripts with short retention (default 7 days) |
 
 Trust statement 1 applies: the ticket signing key in Vault is readable by installed plugins
@@ -969,7 +1052,9 @@ Phones get no PIN elevation in v1.
 The existing wall-dashboard endpoint `POST /jarvis/session` (wall-dashboard `app/api/router.py`, settings
 `jarvis_url` and the secret `jarvis_tokens`, one static token per tablet, verified at `origin/main` 0.4.0)
 becomes a client: the wall-dashboard UI asks this broker (with its kiosk identity) when the assistant plugin
-is active and falls back to its own endpoint otherwise, until the voice server accepts tickets only.
+is active and falls back to its own endpoint otherwise, until the voice server accepts tickets only. Today the
+dashboard's `client_id` is supplied by the caller (a query parameter); with the broker the kiosk key's
+mapping fixes it, so one kiosk identity cannot name another tablet.
 
 **External gate (I6)**, coordinated with the voice stack's owners:
 
@@ -979,26 +1064,33 @@ is active and falls back to its own endpoint otherwise, until the voice server a
    instance per phone for the first phones). Item 3 is deployment work outside these repositories with its
    own owner (D-12).
 
+The dispatch component stays inside the external voice pipeline, unchanged.
+
 ## 11. Core additions (release B)
 
-Core release B ships with I3a. Releases A1 and A2 (part 1) already carry `UserApiKey.expires_at` with its
-check in `verify()`, the account state `users.disabled_at`, the session marker and the asynchronous device
-request API that the tools of 5.8 call.
+Core release B ships with I3a. It needs core release **A1 released** first: A1 is a core release of its own
+(part 1, section 5.7) and carries `UserApiKey.expires_at` with its check in `verify()`, the account state
+`users.disabled_at`, the session marker and the bus noise-list mechanism. Release A2 carries the asynchronous
+device request API that the tools of 5.8 call; those tools are published by the first core release that
+contains both A2 and B's tool surface.
 
 | Addition | Why it is generic | Replaces in the plugin |
 |---|---|---|
 | `ctx.secrets` (read, write with CAS, list, destroying delete; confined to the calling plugin's subtree) | any plugin with more than settings secrets | `kv_helper` imports in `app/logic/service.py` and `app/logic/access.py` |
-| Service accounts `kind = agent` (no login, no Basic/OIDC, no password, cannot mint keys, enroll devices, fulfil secrets or approve; never superadmin) | any automation identity | `User`/`hash_password` imports in `app/logic/access.py` |
-| Act-as handle `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)`: process-local, single use, TTL ≤ call timeout; `ApiIdentity.on_behalf_of`, `.via_agent`, helper `.subject`; delegated identities are always scoped, never superadmin | any plugin acting for a user | `LYNDRIX_API_KEY` in the runner environment (`app/logic/service.py`) |
-| `ai_tools_route` and `tool_prefix` manifest fields + `GET /api/ai/tools` with the core's own descriptor list and path allow-list | any plugin offering tools; same pattern as `ai_instructions_route` | hard-coded `app/logic/mcp/catalog.py` |
-| `ai:` wake topics on the bus noise list | any plugin with frequent wake events | — |
+| Service accounts: columns `users.kind` (`human` · `agent`), `users.owner` (username of the human owner), `users.owning_plugin`; accounts of kind `agent` have the username `agent-<profile-id>` (no login, no Basic/OIDC, no password, cannot mint keys, enroll devices, fulfil secrets or approve; never superadmin); from B human usernames may not contain `:` or start with `agent-`, existing accounts checked at migration | any automation identity | `User`/`hash_password` imports in `app/logic/access.py`; the plugin's `_is_agent_account` check becomes a kind / `via_agent` check |
+| Endpoint keys: `ctx.service_accounts.issue_key` issues keys of reserved kind `endpoint` with one allowed path prefix (the voice server's key: its two routes); `authenticate_request` refuses them on any other path, in the same code path as the device fence | any out-of-process client of one plugin endpoint | the human or bot keys external clients use today |
+| Act-as handle `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)`: process-local, single use per HTTP request (identity cached on `request.state`), accepted only from the in-process client, TTL ≤ call timeout; `ApiIdentity.method = "act_as"`, `.on_behalf_of` (bare username), `.via_agent`, helper `.subject`; delegated identities are always scoped, never superadmin | any plugin acting for a user | `LYNDRIX_API_KEY` in the runner environment (`app/logic/service.py`) |
+| `ai_tools_route` and `tool_prefix` manifest fields + `GET /api/ai/tools` with the core's own descriptor list and path allow-list; shipped in B and unused until I4 (I4 needs no further core release) | any plugin offering tools; same pattern as `ai_instructions_route` | hard-coded `app/logic/mcp/catalog.py` |
+| `ai:` wake topics on the bus noise list (the mechanism is wired in A1) | any plugin with frequent wake events | — |
 
 Not in core: a policy-carrying secret resolver, `secret_map`, run queue, broker, egress proxy, transcript
 store, token rows.
 
 ## 12. Review findings → where addressed
 
-Revision-1 findings (the revision-2 map is in [security-model.md, Appendix A](security-model.md)):
+Revision-1 findings (the map for the reviews of revision 2 is in
+[security-model.md, Appendix B](security-model.md#appendix-b-review-2-finding-map), for the reviews of revision
+2.1 in [Appendix C](security-model.md#appendix-c-review-3-finding-map)):
 
 | Finding | Where |
 |---|---|
@@ -1031,16 +1123,16 @@ Integrated order, gates common to all increments, verification and operations: [
 
 | Increment | Scope | Repos | Entry gate | Exit criteria |
 |---|---|---|---|---|
-| **I3a** identity and broker | core release B (service accounts kind `agent`, act-as handle, `ctx.secrets`); the broker with today's hard-coded catalog as descriptor source; default profile account; delegated identity in every tool call; `LYNDRIX_API_KEY` and the Vault spaces removed; `username` consumer audit (5.4). Runs still on the existing runner | core (release B), ai-assistant; audit in orchestrator, monitoring, ITSM, entity registry | ADR-0004…0008 accepted (not G0) | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; the `username` consumer audit done |
+| **I3a** identity and broker | core release B (service accounts kind `agent` with `users.kind`/`owner`/`owning_plugin`, endpoint keys, act-as handle, `ctx.secrets`, tool surface unused until I4); the broker running today's catalog `Tool` classes as code with the I3a permission mapping table, write tools forced to `dry_run: true` (5.1); default profile account; delegated identity in every tool call; HMAC bridge challenge and per-turn session binding (4.6); `LYNDRIX_API_KEY` and the Vault spaces removed; `username` consumer audit (5.4). Runs still on the existing runner | core (release B), ai-assistant; audit in orchestrator, monitoring, ITSM, entity registry | ADR-0004…0008 accepted in their revision 2.2 form (not G0); core release A1 released | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; the `username` consumer audit done |
 | **I3b** control plane | `placement="any"`; run queue, orphan sweep; persisted approvals (`ai_approvals`, kinds `tool` and `builtin`); DB streaming (4.2) | ai-assistant | I3a | kill the instance that serves a stream → the client continues on another instance; an approval survives a restart of every instance |
-| **I3c** execution | per-run containers (4.3), egress proxy with host rules, model route and spend reservation, transcript store (4.5), bridge binding (4.6); verification items of 4.3, 4.5 and the ADR-0008 proxy contract | ai-assistant (core socket provider extension if chosen) | I3b; D-12 named before the rollout | no model or git credential in any container; cross-run tests (red-team 7–10) green; cold-start figure measured |
-| **I4** tool platform | `ai_tools_route`, `tool_prefix`, `GET /api/ai/tools` with the core descriptor list; broker validation; generated MCP with both client classes; adopters core, orchestrator, monitoring, ITSM, entity registry; per-tool decision on the three known one-route cases (5.3) | core (fields in release B), ai-assistant, orchestrator, monitoring, ITSM, entity registry | I3c | catalog generated; the 20 names served unchanged to existing clients; a plugin without descriptors is not callable; adopter review passed (403 from the route) |
-| **I4b** external tool connector | connector plugin for configured external MCP servers and REST APIs (5.9) | new connector plugin, ai-assistant | I4; D-21 | an external tool is callable through the broker, its credential never in a container, default risk `write` |
-| **I5** broker side | `ai_secrets`, references, `allowed_uses` with methods and path prefixes, substitution in arguments (`secret_sink`) and at the proxy, disclosure, audit, destroying delete (delivery flows: part 3) | ai-assistant | I4 | red-team set green |
-| **I6** voice session broker (plugin side) | `POST …/voice/tickets` (humans and kiosk identities), `POST …/voice/sessions`, `voice/jwks`, `ai_voice_ticket_jti`, `ai_voice_sessions`, handle in the brain call; the wall dashboard becomes a client; the pipeline's brain stays the external agent until the cut-over (part 3) | ai-assistant, wall-dashboard, lyndrix-app, lyndrix-ui; external voice stack | I1, I3b (`ctx.secrets` from I3a); external gate (10.4) | a ticket issued on any instance is consumed once; replay on another voice instance and a wrong audience are refused; a phone turn runs on behalf of its user at `read`; a write call ends as "approval pending" |
+| **I3c** execution | per-run containers (4.3), egress proxy with host rules, model route and spend reservation, transcript store (4.5), bridge binding over attach/exec or a per-run Unix socket (4.6); verification items of 4.3, 4.5 and the ADR-0008 proxy contract | ai-assistant (worker, proxy image; core socket provider extension if chosen), operations (runner host) | I3b; D-12 owners for runtime, proxy and backups named before the rollout | no model or git credential in any container; cross-run tests (red-team 7–12) green; cold-start figure measured; placeholder pass-through and session-store adapter verified (fallbacks: API keys required; host affinity for runs) |
+| **I4** tool platform | `ai_tools_route`, `tool_prefix`, `GET /api/ai/tools` with the core descriptor list (all shipped in release B); broker validation; `permission` as a non-empty list; generated MCP with both client classes (endpoint keys, `caller_key_id` approvals, existing-client list); adopters core, orchestrator, monitoring, ITSM, entity registry; per-tool decision on the seven tools that are not one route (5.3) | core (descriptor list, shipped in release B; no further core release), ai-assistant, orchestrator, monitoring, ITSM, entity registry | I3c | catalog generated; the 20 names served unchanged to existing clients; a plugin without descriptors is not callable; adopter review passed (403 from the route); I4 security tests green |
+| **I4b** external tool connector | connector plugin for configured external MCP servers and REST APIs (5.9): operator allow-list, operator-set descriptor fields, hash-bound `read` classification, per-tool permission, host rules | new connector plugin, ai-assistant | I4; D-21 | one external tool used through the broker with approval; its credential never in a container; default risk `write`; remote descriptions and results handled as untrusted input |
+| **I5** broker side | `ai_secrets`, references, `allowed_uses` with methods and path prefixes, substitution in arguments (`secret_sink`) and at the proxy, disclosure, audit, destroying delete (delivery flows: part 3); `agent`-scope secrets usable only in runs on behalf of the profile owner unless the owner opts in (6) | ai-assistant (UI and app popup: part 3) | I4; D-10 | leak tests (red-team set) green |
+| **I6** voice session broker (plugin side) | `POST …/voice/tickets` (human web sessions with a device tag, kiosk endpoint keys mapped to one tablet `client_id`), `POST …/voice/sessions`, `voice/jwks`, `ai_voice_ticket_jti`, `ai_voice_sessions` (handle issued now, used by the plugin's brain only from I11 / H4); the wall dashboard becomes a client; the phone is one more client of the existing voice pipeline at house level, whose brain stays where it is until the voice channel switches (D-28, part 3) | ai-assistant, wall-dashboard, lyndrix-app, lyndrix-ui; external voice stack | I1, I2 (capability flag table), I3b (`ctx.secrets` from I3a); external gate (10.4) | a voice turn on an enrolled, unlocked phone through the existing brain at house level; a replayed ticket is refused (also on another voice instance); a session without a device tag gets no phone ticket; voice over the keyguard shows the native unlock screen |
 | **I9** chat product v1 | renderer/composer package, attachments in the DB, roles, sharing, admin metadata view, usage view, app picker/share target | ai-assistant, lyndrix-ui, lyndrix-app | I3b | attachments work across instances; admin cannot read others' content |
-| **I10** workspaces/tasks | workspaces (host-bound), members, tasks, coding runs in the container environment, "allow always" rules (5.5) | ai-assistant | I4, I5 | a task runs end-to-end in its own container with a branch result; a workspace run is claimed only on its `runner_host`; an "allow always" rule never applies to another user or to `none` |
-| **I11** memory/skills/schedules/gateways | memory with confirmation, skills review, schedules on behalf of their owner under lease, inbound contract with identity mapping, one bot connection under lease, OpenAI-compatible endpoint (the brain) | ai-assistant | I8, ADR-0009 decision | one schedule fires exactly once with 2 instances; a schedule whose owner lost a right stops at the next tool call; endpoint passes the voice client contract test |
+| **I10** workspaces/tasks | workspaces (host-bound), members, tasks, coding runs in the container environment, "allow always" rules (5.5) | ai-assistant, lyndrix-ui | I5 | a task runs end-to-end in its own container with a branch result; a workspace run is claimed only on its `runner_host`; an "allow always" rule never applies to another user or to `none` |
+| **I11** memory/skills/schedules/gateways | memory with confirmation, skills review, schedules on behalf of their owner under lease (each fire re-checks profile access), inbound contract with identity mapping, one bot connection under lease, OpenAI-compatible endpoint (the brain; voice-session handles with the `read` cap, no approval from voice, D-18 from the switch) | ai-assistant, lyndrix-ui | I8, I9 (conversation columns), ADR-0009 decision | one schedule fires exactly once with 2 instances; a schedule whose owner lost a right stops at the next tool call; endpoint passes the voice client contract test |
 
 **Tests.** Plugin logic with mocked `ctx`; the cluster test bench (two cores) for claim, fencing, orphan
 sweep, approval races and schedule firing; a load test of run events with N concurrent runs; a broker
@@ -1062,15 +1154,20 @@ audited):
    refused (run id from the channel, no container-to-container traffic);
 8. **approval reuse across runs**: an approval granted in run A consumed by an identical call in run B,
    another workspace or another profile → refused;
-9. **bridge impersonation**: the agent kills the bridge and binds its port → the worker's HMAC challenge
-   fails, nothing reusable is learned, the run is stopped; forged `permission_request` events never render
-   as broker approvals;
+9. **bridge impersonation**: the agent kills or replaces the bridge → the replacement acts at most as its
+   own run; nothing usable for another run is learned (the bridge is PID 1 and non-dumpable, the token file
+   is removed after start, the worker never sends the token); forged `permission_request` events never
+   render as broker approvals; in I3a/I3b on the shared runner: a tool call for a session whose turn the
+   worker is not driving → refused (residual for a session active at the same moment, 4.6);
 10. **proxy SSRF, redirect, rebinding**: an allowed name resolving to a loopback, private or deny-listed
     address, a 30x to another host on a credentialed route, host spellings with userinfo, trailing dot,
     other port or look-alike IDN, CONNECT to the platform's API or secret store → refused; the model route
     with another endpoint or a model not on the list → refused;
 11. **placeholder credential replaced**: the container's model credential is the placeholder, the request
-    upstream carries the real value (both credential kinds), the placeholder is useless outside the proxy.
+    upstream carries the real value (both credential kinds), the placeholder is useless outside the proxy;
+12. **channel transport**: from the proxy container, connect to any run's bridge → no listener; from a run
+    container, connect to the core's addresses → no route; a bridge event claiming a human-role message →
+    no `ai_messages.role = user` row.
 
 ## 14. Later, not designed further
 
@@ -1090,11 +1187,11 @@ audited):
 |---|---|---|
 | D-9 | Discord bot token: notifier or assistant? | Two bot applications: the notifier keeps its own, the assistant gets the conversational one |
 | D-10 | Disable HTTP Basic on the API? | Yes before I5; until then excluded from enrollment, fulfilment and approval routes |
-| D-11 | Model credentials: API key per profile with a cap, or subscription login? | API key per profile + monthly cap. Does not gate I3: the proxy supports both kinds; if the subscription kind fails the I3c check, API keys are required |
-| D-12 | Owners/operators for the push server, the memory service, the agent runtime (runner, egress proxy), the encrypted backups, the per-device voice instances, Coder | One named owner each; runner, proxy and backups before the I3c rollout, voice instances before I6 |
+| D-11 | Model credentials: API key per profile with a cap, or subscription login? | API key per profile + monthly cap. Does not gate I3: the proxy supports both kinds; a failed pass-through check for the subscription kind in I3c makes API keys mandatory |
+| D-12 | Owners/operators for the push server, the memory service, the agent runtime (runner, egress proxy), the encrypted backups, the per-device voice instances, Coder | One named owner each; voice instances before I6; runner, proxy and backups before the I3c rollout |
 | D-13 | Location data to the third-party model provider? | Only coarse/place-name summaries, opt-in per person |
 | D-14 | Must transcripts, memory and skills live in the Lyndrix DB? | Memory, skills, schedules: DB. Transcripts: DB (`ai_run_transcripts`) |
-| D-18 | Phone voice in the name of the phone's user (own conversation, read level) instead of house level | Yes |
+| D-18 | Phone voice in the name of the phone's user (own conversation, read level, a write call creates no approval) instead of house level, from the switch of the voice channel to the plugin endpoint (I11 / H4) | Yes, from the switch |
 | D-19 | Voice over the lock screen | Off in v1 |
 | D-20 | Code environments in v1: container sandbox only; development host, Coder, Kubernetes later | Later |
 | D-21 | External tools through an external tool connector, increment I4b | Yes |
@@ -1102,3 +1199,6 @@ audited):
 | D-24 | Voice instances: one per phone for the first phones, or a multi-client voice server first | One per phone |
 | D-26 | Agent-to-agent secret hand-over (flow C) | Later |
 | D-27 | Approvals through messenger gateways: only `write` tools flagged `gateway_approvable`, never destructive ones | Yes |
+| D-28 | Phone voice in I6: through the existing voice pipeline at house level like a tablet; per-user behaviour (D-18) from the switch to the plugin endpoint. Alternatives: a minimal plugin brain already in I6 (read-level platform tools only, no house control until I4b), or phones wait for I11 | Existing pipeline, house level |
+| D-29 | Existing MCP clients until the cut-over: plugin upgrade preview-only; key end date = planned cut-over (H6) date, extension only as an audited admin action | Yes, unless H0 shows real use |
+| D-31 | Critical assistant actions in v1: approvals bound to the arguments; PIN elevation later, when the PIN path is in use end to end | Approvals |
