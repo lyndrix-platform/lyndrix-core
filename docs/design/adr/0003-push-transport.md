@@ -1,6 +1,9 @@
 # ADR-0003: Push through UnifiedPush and a self-hosted ntfy server, with encrypted notification payloads
 
-* **Status:** accepted (supervisor decision within the design); parts depend on spike G0-3
+> Revision 3 — owner decisions of the first decision round applied; under review.
+
+* **Status:** accepted (supervisor decision within the design); parts depend on spike G0-3; amended in revision 3
+  (scope, notification content, operators)
 * **Date:** 2026-12-12
 
 ## Context
@@ -62,8 +65,8 @@
 
 **Off-network analysis.** Encrypted payloads work wherever the phone can reach ntfy (and the distributor holds a
 connection), regardless of the Lyndrix backend. Sensor requests and any fetch need the backend, so they work only
-where the app can reach it. Default: internal only, stated in the app (owner decision D-2); exposing ntfy later is
-safe for content because payloads are encrypted.
+where the app can reach it. Decided: private network only in the proof of concept, stated in the app (owner decision
+D-2); exposing ntfy later is safe for content because payloads are encrypted.
 
 **Distributor-app cost.** Each phone needs a distributor (the ntfy app, which is also the delivery connection with a
 permanent notification). This is a one-time install per family phone and a support cost; it is the price of no
@@ -81,11 +84,29 @@ notifications and for wakes. If G0-3 fails, notifications fall back to wake-then
 unencrypted wake-then-fetch pings, which contradicts the spec's MUST, so a failure also triggers the revisit of this
 ADR). If the push spike fails and FCM is unacceptable, the owner decides through D-2 and the revisit.
 
+## Amendment (revision 3)
+
+* **Scope (owner decision D-2).** The proof of concept pushes **only inside the private network**: ntfy, the backend
+  and the phone's distributor connection are reachable there only, and the app states it. Later the push path may
+  move to a public ntfy endpoint (content stays safe because every message is encrypted; topic secrecy, the G0-9
+  publish-rights result and rate limits then face the internet; fetches still need the backend), or **Matrix** may
+  serve as a notification provider or chat gateway through the notification router (I11). Matrix is not the
+  transport of device requests or wakes (owner decision D-2b, open, default: no).
+* **Notification content (owner decision D-30).** Notifications show their content. **Secret values never appear in
+  a notification**; payloads from the assistant pass its scrubber; approval notifications show the tool, the risk and
+  the argument summary rendered by the owning plugin, with secrets referenced by name. The operator-set `sensitive`
+  flag stays for endpoints that should push a neutral text. Deeplinks may also open a native screen of the app
+  (requirement screen, approval screen); still no external URL.
+* **Operators (owner decision D-12).** The owner and the operator run the ntfy service, which exists; the
+  "ntfy owner cannot be named" trigger is resolved. Hardening before the I1 production rollout stays.
+* Periodic sensor reports need no push: the device wakes itself (device-bridge.md section 8).
+
 ## Consequences
 
 * Positive: no third-party provider sees content; no Firebase dependency; same payload format for any
   UnifiedPush distributor; wakes meet the spec.
-* Negative: distributor app and ntfy operations (owner required before the I1 production rollout, D-12); native
+* Negative: distributor app and ntfy operations (run by the owner and the operator, hardened before the I1
+  production rollout, D-12); native
   connector code (no maintained Capacitor plugin known); key material per device (secret columns); 4096-byte cap.
 * **Who can publish:** depending on G0-9, either only the core (token) or anyone who learns a topic. In the second
   case the exposure is spoofed, undecryptable messages that the app drops and rate-limits; they cannot carry content
@@ -109,7 +130,9 @@ ADR). If the push spike fails and FCM is unacceptable, the owner decides through
 * The mandatory distributor app proves too costly (then weigh the embedded FCM distributor).
 * Delivery without a distributor app is required.
 * Off-network delivery is required and ntfy cannot be exposed.
-* The ntfy owner cannot be named.
+* The push path has to leave the private network (public ntfy endpoint): re-check publish rights (G0-9), topic
+  secrecy and rate limits against internet exposure.
+* The owner decides that Matrix should carry device requests or wakes (D-2b).
 
 ## Sources
 
