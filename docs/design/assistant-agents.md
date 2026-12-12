@@ -1,7 +1,8 @@
 # Assistant Platform, part 3: secret delivery, agent identity, the external agent, cut-over
 
-> **Status: design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker;
-> implementation starts after the owner's approval. Not implemented.**
+> **Status: Revision 3 — owner decisions of the first decision round applied; under review. Not implemented.**
+> Revision 3 applies the owner's answers (owner decisions D-n, [index.md §7](index.md#7-decisions-for-the-owner)) and
+> the result of the inventory H0.
 > Written 2026-12-12 against lyndrix-core `origin/main` `f2d9d01` (API 1.15) and the AI-Assistant plugin
 > `origin/main` `574a52e` (0.5.1). Parts: [device-bridge.md](device-bridge.md) (part 1),
 > [assistant-platform.md](assistant-platform.md) (part 2), this document (part 3). Cross-cutting rules:
@@ -11,7 +12,8 @@
 
 ## 1. Scope and principles
 
-This part covers how secrets get **into** the store (flows A and B; flow C later), the identity of every
+This part covers how secrets get **into** the store (flows A and B, shares as flow C, intake grants for the move),
+the identity of every
 assistant profile, the integration decision for the external agent (the upstream open-source project Hermes,
 called "the external agent" below), and migration and cut-over. How the broker **uses** a stored secret
 (references, `allowed_uses`, substitution, egress proxy) is part 2 ([assistant-platform.md](assistant-platform.md),
@@ -26,9 +28,9 @@ Principles:
    handle, [security-model.md §2](security-model.md#2-principal-model)), never with a standing key in the agent's
    process; an external MCP client holds only a path-fenced endpoint key of an agent account.
 4. **The external agent stays live and unchanged until cut-over**: its container, configuration and deployment
-   repository are not changed by this program. Reading its use happens only in the H0 inventory, on the owner's
-   explicit order and by the method the owner picks (section 5.4); one of those methods reads the agent's data
-   and is owner-only.
+   repository are not changed by this program, and nothing changes for it or its tool clients until the owner
+   accepts the proof of concept (owner decision D-29). Its use was read only in the H0 inventory, on the owner's
+   explicit order (section 5.4).
 
 ## 2. Requirement traceability (assignment part 3)
 
@@ -38,9 +40,9 @@ Principles:
 | Everything via backend API + React; API usable by agents | 1, 3.4, 4.3 | I3a, I4 |
 | Agent asks for a secret → popup for the authorized user → value straight into Vault, never into chat/context | 3.1 | I5 |
 | Alternatively a key-value field in the plugin/profile configuration | 3.2 | I5 |
-| Agent-to-agent handover only as reference / short-lived grant with audit; plaintext only in the tool call | 3.3 (later, D-26), part 2 broker | later |
+| Agent-to-agent handover only as reference / short-lived grant with audit; plaintext only in the tool call | 3.3 (shares, D-26), part 2 §6.1–6.2 | I5 (same owner), I8 (other users, requests) |
 | Profile per user = agent identity; own rights; own Vault path; new sub-profile = new account | 4 | I3a (default profile), I8 |
-| Integrate the external agent natively, not via API; container fully replaced | 5 | H0 → D-7 → I9–I11, I4b, H1–H6 |
+| Integrate the external agent natively, not via API; container fully replaced | 5 | H0 (done) → D-7 (decided), D-7b → I9–I11, I4b, I10b → PoC → H1–H6 |
 | Evaluate embed vs rebuild: license, upstream maintenance, resources, data migration | 5.1–5.3, 6.1 | H0 |
 | Cut-over with parallel run and rollback | 6.2–6.4 | H1–H6 |
 | Container stays live and unchanged until cut-over | 1, 5.4, 6.3 | all |
@@ -150,17 +152,29 @@ value is never shown or returned. Rules are the same as in flow A: web session o
 may fulfil" rule per scope, manual body parsing, the own-password check with its limits, `http_header` methods and
 paths with presets, name pattern, destroying delete.
 
-### 3.3 Flow C: agent-to-agent handover (later, owner decision D-26)
+### 3.3 Flow C: shares between profiles and users (owner decision D-26)
 
-Not in v1; owner decision D-26 (default: later). Recorded constraints for when it is designed (security review
-M7):
+Flow C is the **share model** of part 2 ([assistant-platform.md §6.1](assistant-platform.md#61-shares) and
+[§6.2](assistant-platform.md#62-resolution-at-call-time-and-share-requests)): a share is a reference grant to another
+profile, never a copy. The secret's human owner sets `share_policy` (`none` default, `own_profiles` from I5,
+`on_request` from I8) and creates shares with a subset of the secret's `allowed_uses`; an agent can only ask, with
+`assistant_secret_share_request`, and only the secret's owner approves. A shared secret is usable only in runs on
+behalf of the grantee profile's owner; a share cannot be shared on, never permits disclosure into a run, and is
+revoked at once by the owner or an admin (revoke wins, cascade on delete). The constraints recorded in revision 2.2
+for flow C (unguessable references, cascade, no grants of grants, set only by the human provider, no env/file
+injection) all hold for shares; the use counter `uses_left` is not needed, because a share is revocable and
+optionally expiring instead. The residual of cross-user shares is stated in
+[security-model.md §1.1](security-model.md#11-residual-risks-accepted-by-owner-decisions).
 
-* alias references are unguessable (≥ 128 bit) and bound to `to_agent` and to the delegated identity's agent;
-* revoking or rotating the source reference cascades to all grants;
-* `uses` are counted atomically (`WHERE uses_left > 0`);
-* grants of grants are forbidden;
-* `delegable` and risk are set only by the human provider, never by an agent;
-* grants never permit env/file injection.
+### 3.3a Intake grant for the move (owner decision D-8)
+
+Credentials of the external agent move into the vault through a one-time **intake grant**
+([assistant-platform.md §6.4](assistant-platform.md#64-intake-grant-moving-credentials-without-rotation)): the owner
+names the target profile and the expected reference names with their uses; the plugin issues an endpoint key fenced
+to the intake route with scope `plugin:lyndrix.plugin.ai_assistant:secrets:intake`; the migrating side posts each
+expected name once; the answer never echoes a value. The values never pass through a chat, a model context, a run
+container or the bus. **No rotation** unless the owner orders it (D-8); the residual (old plaintext copies stay
+valid until H6) is stated in [security-model.md §1.1](security-model.md#11-residual-risks-accepted-by-owner-decisions).
 
 ### 3.4 API
 
@@ -192,18 +206,32 @@ Decided in [ADR-0005](adr/0005-agent-identity.md); mechanics in
 
 ### 4.1 One service account per profile
 
-* Every assistant profile is one core service account of kind `agent` with the username `agent-<profile-id>`
-  (no colon; `agent:<profile-id>` is its notation in audit rows and grant actor ids). A new sub-profile is a new
-  account; nothing else is needed to give it an identity. From release B human usernames may not contain `:`
+* Every assistant profile and every **sub-profile** is one core service account of kind `agent` with the username
+  `agent-<profile-id>` (no colon; `agent:<profile-id>` is its notation in audit rows and grant actor ids). A
+  sub-profile (`ai_profiles.parent_profile_id`, `kind` = `standard` or `voice`) is a new account with its own rights;
+  it inherits neither rights nor secrets from its parent and uses the parent's secrets only through shares
+  (section 3.3). The voice sub-profile of a user is created at the user's first phone voice turn (owner decision
+  D-28). From release B human usernames may not contain `:`
   and may not start with `agent-`; existing accounts are checked at the migration.
 * Kinds of profiles (generic): a house profile (voice/guest, few read tools, short turns, flagged `ai_profiles.house_level`),
   personal profiles (one per person, own memory, own secrets), an engineering profile (workspace tools, sandboxed
   execution), a document-management profile (one connector).
 * Ownership: each account has a human owner (the person for a personal profile, an admin for house and
   engineering profiles) and an owning plugin (the AI-Assistant plugin). Release B stores them as `users.kind`
-  (`human` · `agent`), `users.owner` (username of the human owner) and `users.owning_plugin`.
+  (`human` · `agent` · `device`), `users.owner` (username of the human owner; set for every non-human account) and
+  `users.owning_plugin`.
+* **Device accounts** (owner decision D-18): a shared device (wall tablet, kiosk) is enrolled for an account of
+  kind `device` owned by a human; the house profile runs from it with `via_device` = that account from H4. Phones
+  never get a device account: they run as the signed-in user (D-28).
+* **Owner routing**: a notification addressed to an `agent` or `device` account is delivered to its owner by the
+  core's notification router (release B), audited as a routing decision.
+* **Approvers** (owner decision D-27): the run's human principal plus the humans listed for the profile in
+  `ai_profile_approvers` (default: the profile's owner); agent and device accounts never approve; decisions only in
+  Lyndrix (web UI or app).
+* **Identity details** (owner decision D-18): display name, avatar and description of a profile are edited in the
+  identity editor (UI in I9, API in I8); they change presentation, never rights.
 
-An account of kind `agent` cannot: log in, use HTTP Basic or OIDC/LDAP, have a password, mint keys, enroll
+An account of kind `agent` or `device` cannot: log in, use HTTP Basic or OIDC/LDAP, have a password, mint keys, enroll
 devices, fulfil secret requests, answer approvals, or carry the `superadmin` flag. Admins cannot mint keys or set
 passwords for it through the users API; they can disable it (`users.disabled_at`, the same account state as for
 humans).
@@ -237,7 +265,7 @@ Agent-account creation is refused until every live instance reports a core versi
 
 | Step | Effect |
 |---|---|
-| Create profile | `ensure` account, assign roles, create subtree, optional model key via flow B |
+| Create profile or sub-profile | `ensure` account, assign roles, create subtree, model access via flow B or a share (D-11) |
 | Disable | `disable`: keys and act-as handles refused at once; schedules stop; gateway bindings stop answering; running runs fail at their next tool call |
 | Re-enable | `enable`; nothing is restored automatically except schedules the owner resumes |
 | Delete | destroy the Vault subtree (all versions) → delete memory/skills owned only by the profile → `delete` account; audit rows stay |
@@ -275,8 +303,10 @@ Direct imports of core internals at the plugin's `origin/main`, and what replace
 
 ## 5. Integration of the external agent
 
-Decision record: [ADR-0009](adr/0009-hermes-integration.md), status **proposed – owner decision after H0**
-(D-7). H0 runs at the start of the program, in parallel with G0 (D-25).
+Decision record: [ADR-0009](adr/0009-hermes-integration.md). The target is decided: the external agent moves
+completely into the plugin and stays the brain there, also for voice (owner decision D-7); an API bridge is not an
+end state. The inventory H0 has run (D-16, D-25). The recommended way there is section 5.5, status **proposed —
+supervisor recommendation, owner confirmation D-7b**.
 
 ### 5.1 Requirement and upstream facts
 
@@ -290,8 +320,8 @@ container **completely**, and invent nothing parallel.
 | Embedding surface | `AIAgent` with injectable persistence, memory manager and callbacks; stable extension surface = its plugin API |
 | Runtime | synchronous loop; process-global tool registry; core dependencies exact-pinned and marked for Python 3.14 (Lyndrix: 3.11, vendored plugin dependencies) |
 | State | per-profile home: settings file, secrets file, persona file, SQLite session DB (only SQLite implemented), two small memory files, skill files, schedule file; one writer per home |
-| Memory service | separate project (Honcho, AGPL-3.0: API, worker, PostgreSQL/pgvector, embeddings); run unmodified as a service |
-| Model providers | several providers supported upstream; the plugin's runtime supports one (provider abstraction "later", D-23) |
+| Memory service | a separate memory service project (AGPL-3.0: API, worker, PostgreSQL/pgvector, embeddings); run unmodified as a service |
+| Model providers | several providers supported upstream; the plugin supports the supported model family first, behind a `ModelProvider` interface (D-23) |
 | Cadence | daily canaries, frequent release candidates, stable 1.0.x in December 2026 |
 
 Why it is an application: upstream itself declares no library contract, pins its own dependency set and keeps
@@ -303,32 +333,32 @@ its state in files of a home directory; embedding it means owning a fork of thos
 process-global registry, a synchronous loop, and agents with shell tools inside the process that holds the
 core's DB and Vault access ([security-model.md §1](security-model.md#1-trust-model), statement 2).
 
-**C-scoped – recommended lean.** Extend the plugin's existing runtime (Claude Agent SDK loop, sessions,
-approvals) with the building blocks the external agent's profiles actually use. Costed against the features in
-use, not upstream's feature list:
+**C-scoped – rebuild on the plugin runtime, staged by profile class (recommended, section 5.5).** Extend the
+plugin's existing runtime (agent loop, sessions, approvals) with the building blocks the external agent's profiles
+actually use, as the inventory showed them:
 
-| Building block | Exists today | Delivered by |
+| Building block | Needed by | Delivered by |
 |---|---|---|
-| Agent loop, sessions, streaming | yes (runner, `ai_sessions`/`ai_messages`, SSE) | I3b (control plane `any`, run queue, DB streaming), I3c (per-run containers, transcript store `ai_run_transcripts`) |
-| Approvals with persistence and binding | in-memory in the bridge | I3b (kinds `tool` and `builtin`) |
-| Tool access through the broker | hard-coded catalog | I3a (broker on today's catalog), I4 (registry, MCP-compatible) |
-| External tools (home automation, task tracker, code hosting) | used by the external agent through its own tools | I4b (external tool connector, D-21; [assistant-platform.md §5.9](assistant-platform.md)) |
-| Profiles as identities, persona/system prompts per profile | no | I8 (identity), I9 (profile settings, persona) |
-| OpenAI-compatible endpoint for voice and home automation | no | I11 (endpoint, `chat/completions` only); voice session broker I6 ([ADR-0010](adr/0010-voice-home.md)) |
-| Memory (per user, family separate), import of the two memory files | no | I11 |
-| External memory service as a tool-backed service | no | I11 (tool), isolation per domain before personal use |
-| Skills (versioned, reviewed, read-only for agents) | no | I11 |
-| Schedules under a lease, one owner each, running on behalf of the owner | no | I11 |
-| Conversational gateway adapter (chat bot under a lease, inbound contract) | no | I11; a second messenger gateway is dropped at cut-over unless H0 shows use (D-22) |
-| Engineering shell in a sandboxed workload | runner container | I3c (per-run containers), I10 (workspaces); dev host, Coder, Kubernetes sandboxes later (D-20) |
-| Profiles on another provider's models | upstream only | moved to supported models or retired (D-23) |
-| Delegation to sub-agents | no | only if H0 shows use; otherwise not rebuilt |
+| Agent loop, sessions, streaming | all | I3b (control plane `any`, run queue, DB streaming), I3c (per-run containers, transcript store `ai_run_transcripts`) |
+| Direct runtime for fast voice turns, voice sub-profiles | voice profiles | I6 ([ADR-0013](adr/0013-voice-on-the-phone.md)) |
+| Approvals with persistence and binding | all | I3b; device-confirmed in I6b |
+| Tool access through the broker, registry | all | I3a (today's catalog), I4 (registry, MCP-compatible) |
+| External tools (home automation and similar) | voice and operator profiles | I4b (connector catalog and per-profile MCP servers, D-21) |
+| Profiles as identities, persona per profile, sub-profiles | all | I8 (identity), I9 (identity editor) |
+| OpenAI-compatible endpoint (`chat/completions` only) for house clients and API consumers | voice house profile, API consumers | I11 (brain endpoint); per-consumer endpoint keys |
+| Memory with confirmation, `MemoryProvider`, import of the memory files after review | operator profile | I11 |
+| Profile-scoped skills edited by the profile's agent (versioned, pending after untrusted input) | operator profile | I11 (D-35) |
+| Bounded agent-created follow-up schedules (`assistant_schedule_followup`) | operator profile | I11 |
+| Conversational gateway adapter under a lease | operator profile | I11 (one chat gateway; no second messenger, D-22) |
+| Engineering shell in a sandboxed workload; remote development host with brokered SSH key | operator profile | I3c, I10, I10b |
+| Supervision of other agents | operator profile | I10 (workspaces and tasks, agent-to-agent messages); never a raw terminal multiplexer |
 
 This is the only option that satisfies "native, not through an API, container replaced, nothing parallel".
 
-**B – managed upstream worker: only as a time-boxed bridge**, if the H0 inventory crosses the thresholds of the
-ADR-0009 criteria table. Consequences: a second permanent runtime and session store, policy enforced twice, and
-upstream built-in tools (terminal, file, browser, delegation, cron) bypass the Lyndrix broker. Constraints:
+**B – managed upstream worker: only as a time-boxed fallback for the operator profile**, if that profile's
+building blocks miss their increments. Consequences: a second runtime and session store for that profile, policy
+enforced twice, and upstream built-in tools (terminal, file, browser, delegation, cron) bypass the Lyndrix broker.
+Constraints:
 
 * image built from a pinned digest with pinned plugins; no runtime plugin or skill installs; toolset allow-lists;
 * shell tools only in sandboxed engineering workloads; **no gateway on shell-capable profiles**, because under B
@@ -336,7 +366,7 @@ upstream built-in tools (terminal, file, browser, delegation, cron) bypass the L
   not through an HTTP header the egress proxy could add);
 * per-domain memory isolation;
 * model and HTTP-header credentials only through the egress proxy;
-* on the Docker backend the core **does** hold workload-create rights on the runner host (it holds the
+* on the container-host backend the core **does** hold workload-create rights on the runner host (it holds the
   container-engine socket, [security-model.md §1](security-model.md#1-trust-model)); a separate minimal
   provisioning controller applies only to a later Kubernetes backend ([ADR-0008](adr/0008-execution-backend.md));
 * a written exit date.
@@ -344,64 +374,85 @@ upstream built-in tools (terminal, file, browser, delegation, cron) bypass the L
 ### 5.3 Decision criteria
 
 The criteria, with numeric thresholds, are **one table in [ADR-0009](adr/0009-hermes-integration.md)**
-("Decision criteria"). It includes the rows "external tools in use", "model/provider" and "effort". This document
-does not repeat it; the H0 inventory (section 5.4) collects exactly the evidence that table asks for.
+("Decision criteria"), together with its evaluation against the inventory. It includes the rows "external tools in
+use", "model/provider" and "effort". This document does not repeat it.
 
 ### 5.4 H0 inventory
 
-Read-only. Starts at the beginning of the program, in parallel with G0; it depends only on the owner's order
-(D-16 for the method, D-25 for the timing). Collected per profile: connected gateways, tools actually called
-(names and counts, no arguments) including external tools (home automation, task tracker, code hosting),
-schedules (count, creator, target channel), skills (count; which were loaded), memory backend use (on/off,
-size), model and provider, voice latency (p50/p95 per turn), and whether the external agent performs real
-plugin upgrades through the MCP endpoint (owner decision D-29).
+**Done.** The inventory ran read-only on the owner's order (D-16, D-25); the external agent's container,
+configuration and deployment repository were not changed. Collected per profile: connected gateways, tools actually
+called (names and counts, no arguments), schedules, skills, memory use, model and provider, voice latency, and how
+plugin upgrades were performed (D-29). The result tables (no secrets, no conversation content) are evidence for
+ADR-0009 and are not part of this public design.
 
-Constraint: **the container, its configuration and its deployment repository stay unchanged until cut-over.**
-The inventory starts only after the owner gives an explicit order on *how* the agent's use may be read, choosing
-among:
+What it showed, in neutral form:
 
-| Method | Reads the agent's data? | Notes |
-|---|---|---|
-| The owner runs the upstream's own export/status commands and hands over a redacted result | no (owner action, default of D-16) | credential values never leave the owner's hands; only names are recorded |
-| Analysis of an encrypted snapshot of the data volume, restored in a scratch environment without egress, gateways and schedules disabled by configuration before start | **yes – reads the agent's data, owner-only** | the only method that needs a snapshot; snapshot rules of section 6.3 apply |
-| Client-side observation: voice pipeline timings, tool-gateway logs of calls arriving from the agent | no | gives latency and tool usage without touching the agent |
+* every profile in regular use already runs on the supported model family;
+* the voice profiles use registry-style tools only: no skills, no memory, no schedules;
+* upstream-only built-in tools are a marginal share of tool calls; the bulk of tool calls is a plain shell, in the
+  chat operator profile;
+* one chat gateway carries traffic; the second messenger is unused;
+* the chat operator profile uses agent-created follow-up schedules, skills it edits itself, its memory files and
+  supervision of other agents through a terminal multiplexer;
+* the external agent performs real plugin upgrades through the REST API (not through the MCP tool);
+* some per-person profiles on another provider are dormant, and some components carry no traffic;
+* a voice latency baseline was measured; it is the reference of the latency gate in H3.
 
-Output: one table per profile (no secrets, no conversation content), attached to ADR-0009 as evidence. The
-owner decides D-7 from it; the result scopes I11 and H1.
+### 5.5 Recommended option
+
+**C-scoped, staged by profile class** ([ADR-0009](adr/0009-hermes-integration.md), owner confirmation D-7b):
+
+1. **Voice house profile and API consumers.** The house profile moves to the brain endpoint (`chat/completions`
+   only). Every API consumer gets its own endpoint key and rate limit; callers that use other API shapes (async runs,
+   responses-style) move to the plugin run API or to `chat/completions`, per caller.
+2. **Elevated voice profile**, rebuilt as a per-user voice sub-profile (D-28). No shell on any voice profile.
+3. **Chat operator profile last**, after its prerequisites (section 6.5).
+
+The managed upstream worker (option B) is only a **time-boxed fallback for the operator profile**, if its blocks
+miss their increments.
+
+**Facts that would change the recommendation:** unreviewed skill self-editing must continue; terminal-multiplexer
+supervision must keep working through the cut-over; a second messenger becomes active; the latency gate of H3
+fails.
 
 ## 6. Migration and cut-over
 
+Nothing in this section starts before the owner accepts the proof of concept (D-29, D-32; milestone PoC in
+[index.md §4](index.md#4-integrated-plan)).
+
 ### 6.1 Content map
 
-| Data | Today (external agent) | Target (C-scoped) | Target (B bridge) | Method |
+| Data | Today (external agent) | Target (C-scoped) | Target (B fallback, operator profile only) | Method |
 |---|---|---|---|---|
-| Profiles, persona prompts | per-profile settings and persona files | `ai_profiles` + service accounts | rendered worker configuration | recreate as policy; compare in shadow |
-| Credentials | per-profile secrets files | Vault agent subtrees via flow B | same; model and header credentials via the egress proxy; gateway tokens disclosed to the worker | owner enters via flow B; rotation per D-8 |
+| Profiles, persona prompts | per-profile settings and persona files | `ai_profiles` (with sub-profiles) + service accounts | rendered worker configuration | recreate as policy; compare in shadow |
+| Credentials | per-profile secrets files | vault agent subtrees, through intake grants (section 3.3a) | same; model and header credentials via the egress proxy; gateway tokens disclosed to the worker | intake grant per profile; no rotation unless the owner orders it (D-8) |
 | Memory files | two files per profile | plugin memory (per user) | worker home | export, review with the owner, import |
-| Long-term memory | external memory service | unchanged service behind a tool, per-domain workspace | unchanged service | no move; isolation fixed first |
-| Skills | skill files per profile | plugin skills (versioned, reviewed) | worker read-only directory | convert, review, import |
+| Long-term memory | external memory service | optional per user behind `MemoryProvider` (D-12), per-domain isolation | unchanged service | no move; isolation fixed first |
+| Skills | skill files per profile | profile-scoped skills (versioned, D-35) | worker read-only directory | convert, review, import |
 | Sessions | SQLite per profile | read-only history import (optional) | worker home | export, import as archive |
-| Schedules | schedule file per profile | `ai_schedules` under a lease, each with an owner | worker scheduler | recreate; an owner is set before enabling; one side at a time |
-| External tools | the external agent's own tool integrations | external tool connector (I4b), credentials in the connector or via `allowed_uses` | worker tools | reconfigure per tool; risk floor `write` until an operator classifies it `read` |
-| Gateways | bot tokens, channel settings | plugin gateway adapter (one consumer per token); second messenger gateway only if H0 shows use (D-22) | worker adapter | per-channel switch |
-| Voice endpoint | upstream OpenAI-compatible server | plugin endpoint (`chat/completions`) | plugin endpoint in front of the worker (allow-listed paths only) | URL switch at the client |
+| Schedules | schedule file per profile | `ai_schedules` under a lease, each with an owner; agent-created ones as bounded follow-up schedules | worker scheduler | recreate; an owner is set before enabling; one side at a time |
+| External tools | the external agent's own tool integrations | connector catalog or per-profile MCP servers (I4b), credentials through `allowed_uses` | worker tools | reconfigure per tool; risk floor `write` until classified `read` |
+| Gateways | bot tokens, channel settings | plugin gateway adapter (one consumer per token, D-9); no second messenger (D-22) | worker adapter | per-channel switch |
+| Voice endpoint and API consumers | upstream OpenAI-compatible server and other API shapes | plugin endpoint (`chat/completions`) or plugin run API; one endpoint key per consumer | plugin endpoint in front of the worker (allow-listed paths only) | URL switch at the client |
+| Tool clients of the generated MCP endpoint | existing keys | one endpoint key per client before H5 | same | new key per client after PoC acceptance |
 
 ### 6.2 Steps H0–H6
 
 | Step | Content | Entry | Exit criterion | Rollback |
 |---|---|---|---|---|
-| H0 Inventory | section 5.4, by the method the owner picked; a snapshot exists only for the data-volume method | owner order (D-16, D-25); parallel to G0 | inventory table complete; owner decides D-7; a snapshot, if any, is deleted unless the owner extends it | nothing changed |
-| H1 Shadow profile | one profile recreated on the plugin (C-scoped) or as a bridge worker (B) with copied, reviewed data; no gateways, no schedules | D-7; for C-scoped: the I11 blocks the profile uses and I4b if it uses external tools | shadow answers a fixed test set equivalent to the live profile | delete the shadow |
-| H2 Secrets and identity | credentials for the shadow entered via flow B into its subtree; audit views | H1 | no plain secret file needed by the shadow | destroy the shadow's subtree |
-| H3 Shadow traffic | one test voice client on the plugin endpoint; answers compared with the live path | H2 | agreed quality and latency (ADR-0009 criteria) | point the client back |
-| H4 Per-channel switch | chat bot first, voice last: disconnect on the old side, connect on the plugin; move that channel's schedules | owner sign-off; D-8, D-9 | each switch reversible within minutes | reconnect the old side, re-enable its schedules, switch the URL back |
-| H5 Soak | two weeks; old side kept stopped-but-restorable | H4 | no open regressions; existing MCP clients moved to new endpoint keys of agent accounts | restart the old side from its unchanged data |
-| H6 Decommission | stop and remove the old container and helpers, remove its deployment definition (owner-approved change in the infrastructure repository), delete plain credential files and any snapshot the owner extended; end the frozen MCP contract for existing clients (their keys expire at the planned H6 date; an extension is an audited admin action, D-29) | owner sign-off | old definition removed | none after H6 (by design) |
+| H0 Inventory | section 5.4 | owner order (D-16, D-25) | **done**: inventory complete; ADR-0009 recommendation (D-7b) | nothing changed |
+| H1 Shadow profile | per profile class in the order of 6.5: one profile recreated on the plugin with copied, reviewed data; no gateways, no schedules | PoC accepted (D-29, D-32); D-7b confirmed; the I11 blocks the class uses in use; I4b if it uses external tools; for the operator profile also I10b | shadow answers a fixed test set equivalent to the live profile | delete the shadow |
+| H2 Secrets and identity | credentials for the shadow moved by intake grants into its subtree; audit views | H1 | no plain secret file needed by the shadow | destroy the shadow's subtree; close the intake |
+| H3 Shadow traffic | for voice: one test client on the plugin endpoint, answers and latency compared with the live path on a fixed replay set | H2 | test set met; **latency gate**: p95 not above the baseline measured in H0 by more than 0.5 s | point the client back |
+| H4 Per-channel switch | per channel class, prerequisites of 6.5 met: disconnect on the old side, connect on the plugin; move that channel's schedules | owner sign-off; D-9 for the chat bot | each switch reversible within minutes | reconnect the old side, re-enable its schedules, switch the URL back |
+| H5 Soak | two weeks; old side kept stopped-but-restorable | H4 | no open regressions; every tool client and API consumer on its own endpoint key of an agent account | restart the old side from its unchanged data |
+| H6 Decommission | stop and remove the old container and helpers, remove its deployment definition (owner-approved change in the infrastructure repository), delete plaintext credential copies on the owner's order (D-8); retire what is not moved (D-36); existing MCP keys end at the cut-over date (an extension is an audited admin action, D-29) | owner sign-off | old definition removed | none after H6 (by design) |
 
 ### 6.3 Safety rules
 
-* **Snapshot**: taken only if the owner picks the data-volume method of section 5.4; encrypted to the owner's key
-  only; deleted at the end of H0 unless the owner extends it (then deleted at H6 at the latest).
+* **Snapshot** (rule of H0, kept for any later inventory): taken only if the owner picks a method that reads the
+  agent's data; encrypted to the owner's key only; deleted at the end of H0 unless the owner extends it (then deleted
+  at H6 at the latest).
 * **Scratch restore**: no egress; gateways and schedules disabled by configuration **before** start.
 * **One consumer per bot token**: a token is connected on exactly one side at any time; the plugin holds it
   under a cluster lease.
@@ -411,15 +462,30 @@ owner decides D-7 from it; the result scopes I11 and H1.
 * **Voice endpoint**: path allow-list (`chat/completions` only); approval, steer and stop are never exposed;
   per-client credentials (expiring, path-fenced endpoint keys, ADR-0005) mapped to one `house_level` profile,
   rate- and cost-limited.
-* **Credential rotation at cut-over is an owner decision (D-8)**: credentials taken from plain files are treated
-  as exposed and are rotated by their owner, ordered per channel. The agents' standing rule is "never rotate"; no
-  agent rotates anything without that order.
+* **No rotation at cut-over unless the owner orders it (D-8)**: credentials move through intake grants and stay
+  valid; old plaintext copies are removed at H6 on the owner's order. The agents' standing rule is "never rotate";
+  no agent rotates anything without that order. Residual: [security-model.md §1.1](security-model.md#11-residual-risks-accepted-by-owner-decisions).
+* **Nothing changes before the PoC is accepted (D-29)**: no key expiry, no forced `dry_run`, no change to the
+  external agent's container or access until the owner accepts the proof of concept.
 
 ### 6.4 Data migration rules
 
 Memory and skills are imported only after the owner reviewed them (they can carry earlier prompt injections);
 imported memory is assigned per user, family memory separately; device-derived facts are not imported; session
 archives are read-only and follow transcript retention.
+
+### 6.5 Order of the move and prerequisites per channel class
+
+| Order | Channel class | Prerequisites (besides PoC accepted and D-7b) |
+|---|---|---|
+| 1 | Voice house profile and API consumers | brain endpoint (I11); the latency gate in H3; one endpoint key and rate limit per consumer; callers of other API shapes moved to the plugin run API or `chat/completions`; for wall tablets the ticket broker (I11) and device accounts (release B) |
+| 2 | Elevated voice profile → per-user voice sub-profile | I6 (voice sub-profile, direct runtime); I6b for approvals; no shell on any voice profile; external tools through I4b |
+| 3 | Chat operator profile | gateway adapter under a lease (I11); bounded agent-created schedules (`assistant_schedule_followup`, rounds and interval capped, owner = the human principal); profile-scoped skills (D-35); memory import after the owner's review; I10b engineering environment (remote development host, brokered SSH key, approvals on); supervision through workspaces and tasks (I10) and agent-to-agent messages, never a raw terminal multiplexer |
+| all | every channel | each tool client of the generated MCP endpoint on its own endpoint key before H5 (one shared account is replaced); credentials moved by intake grants |
+
+**What is not moved** (owner decision D-36, open, default: retire): dormant per-person profiles on another
+provider, a helper profile used on two days, a home-automation conversation adapter without traffic, the unused
+messenger and the unused board feature.
 
 ## 7. Review findings → where addressed
 
@@ -433,7 +499,7 @@ Review 1:
 | H11 snapshot, endpoint proxy, rotation | 5.4, 6.3 |
 | sec-M6 upstream supply chain | 5.2 (B constraints) |
 | sec-M7 flow C | 3.3 |
-| A-B2 recommendation reinterprets the requirement | 5.2, 5.3; ADR-0009 (deferred, C-scoped lean) |
+| A-B2 recommendation reinterprets the requirement | 5.2, 5.3, 5.5; ADR-0009 (target D-7; recommended staged C-scoped, D-7b) |
 | A-M10 key model, root secret | 4.2; ADR-0005 |
 | A-M12 gateway migration | 5.2 table (gateway adapter in I11), 6.1, 6.3 (one consumer per token); details in assistant-platform.md (gateways) |
 | W7, W8 | 5.2 (B consequences), 3.1 (body handling) |
@@ -443,35 +509,44 @@ Review 3: every finding is mapped in [security-model.md, Appendix C](security-mo
 
 ## 8. Increments for this part
 
-Integrated plan and gates: [index.md §4](index.md#4-integrated-plan).
+Integrated plan and gates: [index.md §4](index.md#4-integrated-plan). Entry gates and exit criteria agree with the
+step table there.
 
 | Increment | Scope | Entry gate | Exit criteria | Tests |
 |---|---|---|---|---|
-| H0 | inventory per 5.4 | owner order on the method (D-16) and the timing (D-25); parallel to G0 | inventory complete; D-7 decided | — |
+| H0 | inventory per 5.4 | owner order (D-16, D-25) | **done**; ADR-0009 recommendation (D-7b) | — |
 | I3a (identity side) | default profile account, `act_as` per HTTP request of a tool call, bot key and vault spaces removed, `username` consumer audit | ADR-0004…0008 accepted in their revision 2.2 form (not G0); core release A1 released; ships core release B | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; consumer audit done | I3a rows of [security-model.md §11](security-model.md#11-security-test-set) |
-| I5 (delivery side) | flows A and B, scopes `agent`/`workspace`, request records with origin, popup in web and app, `ctx.notify` endpoint, metadata views | I3a (release B: `ctx.secrets`, `is_session`), I4; HTTP Basic disabled (D-10) or excluded from the routes | a request fulfilled from the app ends in Vault; agent sees only the reference | I5 rows of [security-model.md §11](security-model.md#11-security-test-set) (own-password limits, scope owner rule, methods/paths, 422 echo, wrong identity kinds); cluster race fulfil vs expiry |
-| I8 | all profiles as service accounts, sub-profile creation, subtrees, per-profile model key, lifecycle UI, audit views | I3a, I5 | one non-default profile runs end to end as `agent:` with act-as handles; disable stops it immediately | act-as matrix; I8 rows of §11; delete destroys all versions |
-| H1–H3 | shadow profile, secrets, shadow voice traffic | D-7; for C-scoped: the I11 blocks the profile uses (including the endpoint) and I4b when external tools are in use | test set and latency criteria met | replay set; no-egress scratch check |
-| H4–H6 | per-channel switch, soak, decommission | owner sign-off per step; D-8 per channel; D-9 for the chat bot | old container removed | rollback drill per channel before the switch |
+| I5 (delivery side) | flows A and B, scopes `agent`/`workspace`, request records with origin, popup in web and app, `ctx.notify` endpoint, metadata views; shares between profiles of the same owner (flow C, `own_profiles`); intake grants (3.3a) | I3c and I4; HTTP Basic disabled (D-10) or excluded from the routes | a request fulfilled from the app ends in Vault; agent sees only the reference; a sub-profile uses its owner's secret through a share and loses it at revoke; an intake accepts each expected name once and never echoes a value | I5 rows of [security-model.md §11](security-model.md#11-security-test-set); cluster race fulfil vs expiry |
+| I8 | all profiles and sub-profiles as service accounts, sub-profile API, subtrees, per-profile model access, lifecycle UI, audit views; identity API; `ai_profile_approvers`; shares to other users' profiles and share requests (`on_request`) | I5 | one non-default profile runs end to end as `agent:` with act-as handles; disable stops it immediately; a share request is decidable only by the secret's owner | act-as matrix; I8 rows of §11; delete destroys all versions |
+| I10b (operator prerequisite) | engineering environment on a remote development host, brokered SSH key, approvals on | I10; owner order | no key material in any run | I10b checks of [assistant-platform.md §8.4](assistant-platform.md#84-environments-and-coding-agents) |
+| PoC milestone | I1, I9, I6, I6b, I4b in use | those increments | the owner accepts (D-32); D-29 ends | device checklist |
+| H1–H3 | shadow profile per class, secrets by intake grants, shadow traffic | PoC accepted; D-7b confirmed; the I11 blocks the class uses (including the endpoint) in use; I4b when external tools are in use; I10b for the operator profile | test set met; latency gate for voice (p95 ≤ H0 baseline + 0.5 s) | replay set |
+| H4–H6 | per-channel switch in the order of 6.5, soak, decommission | owner sign-off per step; prerequisites of 6.5; D-9 for the chat bot | each switch reversible within minutes; H5: every tool client on its own endpoint key; old container removed | rollback drill per channel before the switch |
 
 Every increment: own branch and PR per repo, tests, CI green, CodeQL before the PR, independent review,
 release per Lyndrix rules, one merge = one deploy and a check; core changes to production only after sign-off.
 
-## 9. Open decisions for the owner
+## 9. Owner decisions (this part)
 
-| Id | Decision | Default used until decided |
+The authoritative list is [index.md §7](index.md#7-decisions-for-the-owner); the rows below agree with it.
+
+| Id | Decision | Status |
 |---|---|---|
-| D-7 | Managed upstream worker (B) vs scoped rebuild on the plugin runtime (C-scoped) | decide after H0 with the ADR-0009 criteria; lean C-scoped; B only time-boxed |
-| D-8 | Rotate every migrated credential at cut-over | yes, ordered per channel by the owner |
-| D-9 | Chat bot: one token shared by notifier and assistant, or two bot applications | two bot applications: the notifier keeps its own, the assistant gets the conversational one; one consumer per token |
-| D-10 | Disable HTTP Basic on the API | yes before I5; until then excluded from enrollment, fulfilment and approval routes |
-| D-11 | Model credentials: API key per profile with cap vs subscription login | API key per profile + monthly cap (recommendation); does not gate I3 – the proxy substitutes either kind; a failed pass-through check for the subscription kind in I3c makes API keys mandatory |
-| D-12 | Owners for the push server, the memory service, the agent runtime and egress proxy, the encrypted backups, the per-device voice instances | one named owner each; push server before the I1 production rollout; voice instances before I6; runtime, proxy and backups before the I3c rollout; the others before the increment that needs them |
-| D-14 | Transcripts/memory/skills in the Lyndrix DB | memory, skills, schedules, transcripts: DB |
-| D-16 | How H0 may read the external agent's actual use (section 5.4) | the owner runs the upstream export and status commands and hands over a redacted result |
-| D-21 | External tools through an external tool connector (I4b) | yes |
-| D-22 | Second messenger gateway at cut-over | dropped unless H0 shows use |
-| D-23 | Profiles on another provider's models | moved to supported models; provider abstraction later |
-| D-25 | Run the read-only inventory H0 now, parallel to G0 | yes |
-| D-26 | Agent-to-agent secret hand-over (flow C) | later |
-| D-29 | Existing MCP clients until the cut-over: plugin upgrade preview-only; key end date = planned cut-over (H6) date, extension only as an audited admin action | yes, unless H0 shows real use |
+| D-7 | Target for the external agent | decided: it moves completely into the plugin and stays the brain there, also for voice; an API bridge is not an end state |
+| D-7b | Which option of ADR-0009 gets there | open, default: rebuild on the plugin runtime in stages by profile class (5.5); the managed upstream worker only as a time-boxed fallback for the operator profile |
+| D-8 | Moving credentials | decided: step by step through the API into the vault (intake grants, 3.3a), no rotation unless the owner orders it; old copies removed at H6 on the owner's order |
+| D-9 | Bot and service tokens | decided: one token per profile; the assistant's conversational bot gets its own token, the notifier keeps its own; one consumer per token |
+| D-10 | Disable HTTP Basic on the API | decided: yes; until then excluded from enrollment, fulfilment and approval routes |
+| D-11 | Model credentials | decided: model access per profile as a shareable secret with caps on the profile and on the secret |
+| D-12 | Who runs the operated services | decided: the owner and the operator run every service; the external memory service is optional and selectable per user |
+| D-14 | Where transcripts, memory and skills live | open, see [ADR-0012](adr/0012-storage-of-transcripts-memory-skills-files.md); until decided the database |
+| D-16 | How the inventory H0 may read the external agent's use | decided: read access granted for a read-only inventory; H0 has run |
+| D-18 | Device accounts; agent identities | decided: shared devices get device accounts with a human owner; phones run as the signed-in user; agent-to-agent inside Lyndrix; identity details editable in the UI |
+| D-21 | External tools | decided: connector catalog in a git repository, extendable by agents through proposals; MCP servers per user profile, restrictable by the admin |
+| D-22 | WhatsApp gateway | decided: dropped, not planned |
+| D-23 | Other model providers | decided: the supported model family first; `ModelProvider` interface now; other providers later (I12) |
+| D-25 | Run the read-only inventory H0 now | decided: yes; H0 has run |
+| D-26 | Credential hand-over between profiles and users | decided: shares (a reference grant, never a copy), set per secret through `share_policy` |
+| D-29 | Existing MCP clients and the external agent before the cut-over | decided: nothing changes for them until the owner accepts the proof of concept; then key expiry at the cut-over date with audited extension |
+| D-35 | Profile-scoped skills editable by the profile's own agent | open, default: yes, versioned, pending after untrusted input, daily edit cap |
+| D-36 | What is not moved at the cut-over | open, default: retire the items listed in 6.5 |

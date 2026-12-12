@@ -1,8 +1,8 @@
 # ADR-0007: Assistant placement – control plane on every instance, runs from a DB queue
 
-> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
+> Revision 3 — owner decisions of the first decision round applied; under review. Not implemented.
 
-**Status:** accepted (supervisor decision within design revision 2)
+**Status:** accepted (supervisor decision within design revision 2); amended in revision 3 (direct runtime)
 **Date:** 2026-12-12
 
 ## Context
@@ -73,6 +73,16 @@ Option 3.
 * Delivered in three steps (I3a identity and broker on the existing runner, I3b this placement with run
   queue, approvals and DB streaming, I3c per-run containers and transcript store);
   [assistant-platform.md, section 13](../assistant-platform.md).
+
+**Direct runtime (amended in revision 3, [ADR-0013](0013-voice-on-the-phone.md)).** Voice turns of the phone run on
+the direct runtime, which is part of the control plane and therefore runs on **any** instance, not only on runner
+instances: the instance that receives the turn inserts an `ai_runs` row with `runtime = 'direct'` already claimed by
+itself, drives the model loop in process within its limits (`direct_max_tool_calls`, `max_turns`, timeouts,
+`direct_max_concurrent` per instance), calls tools through the broker in the same process and writes run events to
+`ai_run_events`, so a client reconnects to any instance. It runs no code and needs no container. If the instance
+dies, the orphan sweep marks the turn `interrupted` (a tool call in flight `outcome_unknown`) and the user repeats it;
+an approval created by a direct turn is executed on the instance that records the decision, which re-claims the run
+there ([assistant-platform.md §4.7](../assistant-platform.md#47-direct-runtime)).
 
 ## Consequences
 

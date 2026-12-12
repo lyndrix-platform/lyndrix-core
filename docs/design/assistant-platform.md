@@ -867,28 +867,34 @@ approvers; a notification addressed to a non-human account is delivered to its o
 phone's hardware keystore that requires user authentication for every use, registered through
 `PUT /api/devices/self/presence-key`; [ADR-0014](adr/0014-user-presence-confirmation.md)). The steps:
 
-1. The approval notification (endpoint `approval_request`, section 7) reaches the phone; its action opens a
-   **native** approval screen of the app, not the web view.
-2. The native screen fetches `GET /api/plugins/lyndrix.plugin.ai_assistant/approvals/{id}/preview` with the
-   device-tagged web session. The plugin answers only for an allowed approver and returns the server-rendered
-   preview bound to the row: `{approval_id, approval_hash, plugin, tool, risk, summary, expires_utc}`. The screen
-   renders it natively (no web content, no model text) and shows the first 8 hex characters of the hash.
-3. The user chooses approve or deny. The app calls
-   `POST /api/plugins/lyndrix.plugin.ai_assistant/approvals/{id}/presence-challenge {decision}`; the plugin
-   creates a challenge through `ctx.devices.presence_challenge(device_id, "approval", payload_hash)` with
-   `device_id` = the session's device tag and `payload_hash = SHA-256(JCS{purpose: "approval", approval_id,
-   approval_hash, decision})`, and returns `{challenge_id, nonce, expires_in}`.
-4. The keystore asks for the fingerprint or screen lock; the app signs
-   `JCS{purpose: "approval", approval_id, approval_hash, decision, nonce}` with the presence key. (The exact byte
-   layout the core verifies is fixed in ADR-0014; it binds these four fields and the nonce.)
-5. The app posts `POST …/approvals/{id}/decide {decision, approval_hash, challenge_id, signature}` with the
-   device-tagged web session.
-6. The plugin accepts only when (a) the presenting session is a device-tagged web session of an enabled human who
-   is an allowed approver holding the right, (b) `ctx.devices.verify_presence(challenge_id, signature)` returns
-   `{device_id, username}` with `username` = the session's user and `device_id` = the session's tag (the core
-   checks the signature, the challenge's purpose, payload hash, nonce and expiry, and consumes the challenge with
-   one conditional update), and (c) the decision `UPDATE` of 5.5 succeeds with `decided_channel = 'app_presence'`,
-   `decided_device_id` and `presence_challenge_id` recorded. Any failure leaves the approval `pending`.
+1. For each device with a registered presence key of an allowed approver, the plugin creates a challenge when it
+   sends the approval notification (endpoint `approval_request`, section 7):
+   `ctx.devices.presence_challenge(device_id, "approval", payload_hash, display)` with
+   `payload_hash = SHA-256(JCS{approval_id, approval_hash})` and `display` = the server-rendered preview bound to
+   the row (plugin, tool, risk, summary, profile, on behalf of, expiry, the first 8 hex characters of
+   `approval_hash`; scrubbed, references by name, never model text). It keeps, with the approval, which challenge it
+   created for which device. An approver who opens the
+   approval in the app after the challenge expired asks for a new one with
+   `POST /api/plugins/lyndrix.plugin.ai_assistant/approvals/{id}/presence-challenge` (device-tagged web session;
+   the device is the session's tag).
+2. The notification's action opens the **native** approval screen of the app, not the web view. The screen
+   fetches the challenge with the device key (`GET /api/devices/self/presence-challenges/{id}`, part 1) and renders
+   it natively from `display`; the device key cannot reach plugin routes, which is why the preview travels in the
+   challenge.
+3. The user chooses approve or deny; the keystore asks for the fingerprint or screen lock; the app signs
+   `JCS{purpose, challenge_id, nonce, payload_hash, decision}` (`purpose = "approval"`) with the presence key, so the
+   signature binds `approval_id`, `approval_hash`, the decision and the nonce (byte layout: ADR-0014).
+4. The native screen hands `{challenge_id, decision, signature}` to the app's page, which posts
+   `POST …/approvals/{id}/decide {decision, approval_hash, challenge_id, signature}` with its device-tagged web
+   session.
+5. The plugin accepts only when (a) the presenting session is a device-tagged web session of an enabled human who
+   is an allowed approver holding the right, (b) `challenge_id` is one the plugin created for this
+   approval and the session's device, (c) `ctx.devices.verify_presence(challenge_id, signature, decision)` returns
+   `{device_id, username, decision}` with `username` = the session's user, `device_id` = the session's tag and
+   `decision` = the posted decision (the core rebuilds the statement from the challenge row, checks the signature,
+   purpose, nonce and expiry, and consumes the challenge with one conditional update), and (d) the decision
+   `UPDATE` of 5.5 succeeds with `decided_channel = 'app_presence'`, `decided_device_id` and `presence_challenge_id`
+   recorded. Any failure leaves the approval `pending`.
 
 Revision 2.2 said "the native layer cannot approve, and no device-key approval path will be added". That sentence
 was about the device credential, which proves only that the phone is enrolled, not that its user is present; it
@@ -1834,8 +1840,8 @@ Each revision-3 addition keeps the core thin: the device account kind and owner 
 account is and who answers for it); neither carries assistant policy.
 
 **What the plugin needs from core release A2** (part 1; listed here so the dependency is visible): the presence
-facades `ctx.devices.presence_challenge(device_id, purpose, payload_hash)` and
-`ctx.devices.verify_presence(challenge_id, signature) -> {device_id, username}` with the `devices.presence_*`
+facades `ctx.devices.presence_challenge(device_id, purpose, payload_hash, display)` and
+`ctx.devices.verify_presence(challenge_id, signature, decision) -> {device_id, username, decision}` with the `devices.presence_*`
 columns and `device_presence_challenges` (5.6, I6b); the subscription facades and the core descriptor
 `lyndrix_device_latest` (5.8); `devices.features` with `stt_on_device` and `tts_on_device` (10.6); the device's app
 version from its heartbeat (10.5); requirement states for the turn API's 403 `requirements_unmet` (10.5). Each is
@@ -1889,12 +1895,12 @@ and the I3b control plane.
 |---|---|---|---|---|
 | **I3a** identity and broker | core release B (service accounts kind `agent` with `users.kind`/`owner`/`owning_plugin`, endpoint keys, act-as handle, `ctx.secrets`, tool surface unused until I4); the broker running today's catalog `Tool` classes as code with the I3a permission mapping table, write tools forced to `dry_run: true` (5.1); default profile account; delegated identity in every tool call; HMAC bridge challenge and per-turn session binding (4.6); `LYNDRIX_API_KEY` and the Vault spaces removed; `username` consumer audit (5.4). Runs still on the existing runner | core (release B), ai-assistant; audit in orchestrator, monitoring, ITSM, entity registry | ADR-0004…0008 accepted in their revision 2.2 form (not G0); core release A1 released | no Lyndrix credential in the runner; every tool call audited with actor and `on_behalf_of`; the `username` consumer audit done |
 | **I3b** control plane | `placement="any"`; run queue, orphan sweep; persisted approvals (`ai_approvals`, kinds `tool` and `builtin`; the DDL already carries `presence_policy`, `decided_channel`, `decided_device_id`, `presence_challenge_id`, 5.5); DB streaming (4.2) | ai-assistant | I3a | kill the instance that serves a stream → the client continues on another instance; an approval survives a restart of every instance |
-| **I3c** execution | per-run containers (4.3), egress proxy with host rules, model route and spend reservation, transcript store (4.5), bridge binding over attach/exec or a per-run Unix socket (4.6); verification items of 4.3, 4.5 and the ADR-0008 proxy contract | ai-assistant (worker, proxy image; core socket provider extension if chosen), operations (runner host) | I3b; D-12 owners for runtime, proxy and backups named before the rollout | no model or git credential in any container; cross-run tests (red-team 7–12) green; cold-start figure measured; placeholder pass-through and session-store adapter verified (fallbacks: API keys required; host affinity for runs); the container-host backend passes the conformance suite (4.3); the proxy's model route uses `ModelProvider` (4.8) |
+| **I3c** execution | per-run containers (4.3), egress proxy with host rules, model route and spend reservation, transcript store (4.5), bridge binding over attach/exec or a per-run Unix socket (4.6); verification items of 4.3, 4.5 and the ADR-0008 proxy contract | ai-assistant (worker, proxy image; core socket provider extension if chosen), operations (runner host) | I3b; operators of runtime, proxy and backups per D-12 (decided) | no model or git credential in any container; cross-run tests (red-team 7–12) green; cold-start figure measured; placeholder pass-through and session-store adapter verified (fallbacks: API keys required; host affinity for runs); the container-host backend passes the conformance suite (4.3); the proxy's model route uses `ModelProvider` (4.8) |
 | **I4** tool platform | `ai_tools_route`, `tool_prefix`, `GET /api/ai/tools` with the core descriptor list (all shipped in release B); broker validation; `permission` as a non-empty list; generated MCP with both client classes (endpoint keys, `caller_key_id` approvals, existing-client list kept byte-compatible until the PoC is accepted, 5.7); adopters core, orchestrator, monitoring, ITSM, entity registry; per-tool decision on the seven tools that are not one route (5.3; the four core-owned ones already in I3a). **Until I3c is deployed**, descriptors beyond the 20 existing names are offered to container runs on the shared runner only with risk `read` (the shared-runner residual of 4.6 must not grow); direct turns (4.7) and new MCP clients get them in full | core (descriptor list and the routes it needs, shipped in release B; no further core release), ai-assistant, orchestrator, monitoring, ITSM, entity registry | **I3b** (no longer I3c) | catalog generated; contract tests replay recorded calls of existing clients byte for byte; a plugin without descriptors is not callable; adopter review passed (403 from the route); I4 security tests green; the shared-runner `read` cap above tested |
 | **I4b** external tool connector | connector plugin for configured external MCP servers and REST APIs (5.9): operator allow-list, operator-set descriptor fields, hash-bound `read` classification, per-tool permission, host rules; **catalog repository** (sync under a lease, `connector_versions`, admin activation bound to the content hash, agent proposals through `proposal/*` branches and a merge request); **MCP servers per profile** (`ai_profile_mcp_servers`, admin policy, review for `house_level`) | new connector plugin, ai-assistant | I4; D-21 | one home-automation tool used through the broker with approval (PoC item); its credential never in a container; default risk `write`; remote descriptions and results handled as untrusted input; a moved tag is not adopted; an agent proposal cannot activate itself; a per-profile server outside the host allow-list is refused; verification items of 5.9 settled (git ref restriction, MCP client library) |
 | **I5** broker side | `ai_secrets`, references, `allowed_uses` with methods and path prefixes and the kinds `model_provider` and `git`, substitution in arguments (`secret_sink`) and at the proxy, disclosure, audit, destroying delete (delivery flows: part 3); `agent`-scope secrets usable only in runs on behalf of the profile owner unless the owner opts in (6); **shares between profiles of the same owner** (`share_policy` `none`/`own_profiles`, 6.1, 6.2); model access as a secret per profile (6.3); **intake grants** (6.4) | ai-assistant (UI and app popup: part 3) | I3c and I4; D-10 | leak tests (red-team set incl. 6.5) green; a sub-profile uses its owner's secret through a share and loses it at revoke on every instance; an intake accepts each expected name once and never echoes a value |
 | **I6** phone voice v1 | turn API (10.5) with server-side locked-turn caps, voice sub-profile (9.1), direct runtime (4.7), `ModelProvider` and the spend counter if I3c has not built them (4.8), speech settings in the app, speech connector (10.6). No ticket, no voice server instance, no audio WebSocket for phones | ai-assistant, lyndrix-app, lyndrix-ui | I1, I2, I3b; for server speech: the operator's configuration of the speech connector (no other external gate) | a voice turn on an enrolled, unlocked phone runs as the user's voice sub-profile, in the user's own conversation; a `write` call creates an approval shown in the app and cannot be approved by voice; `first_token_ms` p50 below 1.5 s over ≥ 50 turns on the reference setup (p95 and device-side figures reported); a session without a device tag or with unmet required grants is refused; the voice entry is not reachable over the keyguard until I7 |
-| **I6b** approvals on the phone | device-confirmed approvals (5.6): preview route, presence challenge, decision with `app_presence`; `destructive_requires_presence`; approval notifications with the native screen | ai-assistant, lyndrix-app; core A2 presence facades | I1, I2 (A2 with the presence key), I3b | one approval confirmed on the phone with fingerprint or screen lock (PoC item); a replayed or foreign-device signature, a signature of another user, a decision for a changed hash and a destructive decision through the plain web channel by a user with a presence key are refused; the approval stays `pending` on every failure |
+| **I6b** approvals on the phone | device-confirmed approvals (5.6): presence challenges with the preview in `display`, native screen from the push, decision with `app_presence`; `destructive_requires_presence`; approval notifications with the native screen | ai-assistant, lyndrix-app; core A2 presence facades | I1, I2 (A2 with the presence key), I3b; G0-13 passed on the reference phone (part 1) | one approval confirmed on the phone with fingerprint or screen lock (PoC item); a replayed or foreign-device signature, a signature of another user, a decision for a changed hash and a destructive decision through the plain web channel by a user with a presence key are refused; the approval stays `pending` on every failure |
 | **I8** identity and sharing | every profile as its own service account with lifecycle and its own vault subtree; **sub-profiles API**; identity API (9.1); `ai_profile_approvers`; **shares to other users' profiles** (`share_policy = on_request`) and **share requests** (`assistant_secret_share_request`, 6.2) | ai-assistant | I5 | one profile runs end to end as `agent:` with expiring credentials; a share request is decidable only by the secret's owner; a cross-user share is unusable in runs on behalf of anyone but the grantee owner |
 | **I9** chat product v1 | renderer/composer package, attachments in the DB, roles, sharing, admin metadata view, usage view, app picker/share target; **conversation privacy setting** and `ai_admin_access_audit` (7); approval popups and notifications in web and app (7); **identity editor UI** for what exists (the rest of the page appears with I8) | ai-assistant, lyndrix-ui, lyndrix-app | I3b | attachments work across instances; an admin cannot read others' content while the setting is off, and every read while it is on is audited and listed for the user; chat works in web and app (PoC item) |
 | **I10** workspaces/tasks, agent-to-agent | workspaces (host-bound), members, tasks, coding runs in the container environment, "allow always" rules (5.5); `ai_profile_peers` and `assistant_agent_message` (10.8) | ai-assistant, lyndrix-ui | I5 | a task runs end-to-end in its own container with a branch result; a workspace run is claimed only on its `runner_host`; an "allow always" rule never applies to another user or to `none`; an agent message beyond depth 2, in a cycle, to a non-peer or over the pair rate is refused and audited on both sides |
@@ -1985,7 +1991,7 @@ default: …").
 | D-9 | Bot and service tokens | decided: one token per profile; the assistant's conversational bot gets its own token, the notifier keeps its own (10.2) |
 | D-10 | Disable HTTP Basic on the API? | decided: yes (token auth exists); until then excluded from enrollment, fulfilment and approval routes |
 | D-11 | Model credentials | decided: model access per profile as a secret with the sink `model_provider`, shareable, with caps on the profile and on the secret (6.3); the I3c pass-through check for the subscription kind stays (a failure makes API keys mandatory) |
-| D-12 | Operators of the services | decided: the owner and the operations agent operate every service (push server, optional external memory service, runner and egress proxy, encrypted backups, speech services); the gates "owner named before …" are met |
+| D-12 | Operators of the services | decided: the owner and the operator operate every service (push server, optional external memory service, runner and egress proxy, encrypted backups, speech services); the gates "owner named before …" are met |
 | D-13 | Location data to the model provider | decided: only after the user's explicit opt-in: `location_to_model` = `off` (default) / `coarse` / `precise` (9.3) |
 | D-14 | Storage of transcripts, memory, skills, files | open, see [ADR-0012](adr/0012-storage-of-transcripts-memory-skills-files.md) (proposed); `ai_run_transcripts` stays as designed for I3c |
 | D-17 | Admin access to conversation content | decided: metadata only, unless the user switches on `share_content_with_admins`; every read audited and listed for the user (7) |

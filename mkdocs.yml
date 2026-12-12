@@ -48,6 +48,9 @@ nav:
           - "0009 External agent integration": design/adr/0009-hermes-integration.md
           - "0010 Voice home": design/adr/0010-voice-home.md
           - "0011 Tool registry": design/adr/0011-tool-registry.md
+          - "0012 Storage of transcripts, memory, skills and files": design/adr/0012-storage-of-transcripts-memory-skills-files.md
+          - "0013 Voice on the phone": design/adr/0013-voice-on-the-phone.md
+          - "0014 User-presence confirmation": design/adr/0014-user-presence-confirmation.md
   - Core Components:
       - Overview: core-components/index.md
       - Event Bus: core-components/event-bus.md

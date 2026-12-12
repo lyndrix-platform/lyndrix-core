@@ -1,7 +1,8 @@
 # ADR-0004: Principal model – core-derived actor and in-process act-as handles
 
 * **Status:** accepted (supervisor decision within the design, revision 2.2; session marker in core release A1,
-  delegated identity and act-as handles in core release B)
+  delegated identity and act-as handles in core release B); amended in revision 3 (voice turns, device accounts,
+  agent-to-agent, shares, guardians; owner decisions D-1, D-18, D-26, D-27, D-28)
 * **Date:** 2026-12-12
 
 ## Context
@@ -91,6 +92,28 @@ Option 4, exactly as normative in [security-model.md §2](../security-model.md#2
 * From I3a, the AI-Assistant plugin's own sessions run as `agent:<profile>` on behalf of the logged-in user, and
   the shared bot credential leaves the runner in I3a. I3a includes an audit of `identity.username` consumers in
   the plugins that get tools (orchestrator, monitoring, ITSM, entity registry, ai-assistant).
+
+### Amendment (revision 3)
+
+The model is unchanged; revision 3 places four new callers in it
+([security-model.md §2](../security-model.md#2-principal-model)):
+
+* **Voice turns** (owner decision D-28, [ADR-0013](0013-voice-on-the-phone.md)). A phone voice turn runs as the
+  user's voice sub-profile: actor `agent:<voice profile>`, `on_behalf_of` = the user of the presenting
+  device-tagged web session, channel `voice`. Phones never run at house level or as a device account. A locked turn
+  (`ai_runs.locked`) keeps the same principal with risk capped at `read` and no personal data (D-19, D-33).
+* **Device accounts** (owner decision D-18, release B). A shared device's house-profile run carries
+  `on_behalf_of = None` and `via_device` = the device account, recorded in `ai_runs.via_device` and the audit
+  envelope; the `None` limits above apply. A device account never approves and never holds grants.
+* **Agent-to-agent** (I10). A message from one profile to another starts a run of the target under its own
+  identity, on behalf of the **same** human principal (`None` only between two `house_level` profiles); peers only
+  (`ai_profile_peers`), depth 2, no cycles (`parent_run_id`, `chain`, `from_profile`).
+* **Shares** (owner decision D-26). A shared secret is usable only in runs on behalf of the grantee profile's
+  owner; a share never changes the principal and never permits disclosure.
+* **Approvers and guardians.** Approvers are the run's human principal plus the profile's listed approvers
+  (`ai_profile_approvers`, D-27); an approval never changes `on_behalf_of`. A delegated device request passes the
+  device-owner predicate only for the device's owner, a guardian confirmed on that device, or a delegated reader
+  already shown there (D-1); admins have no exception.
 
 ## Consequences
 

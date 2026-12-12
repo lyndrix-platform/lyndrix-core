@@ -2,7 +2,8 @@
 
 * **Status:** accepted (supervisor decision within the design, revision 2.2; account state and key expiry in
   core release A1, which is released first, as a release of its own; service accounts and act-as handles in core
-  release B, used from I3a, completed in I8)
+  release B, used from I3a, completed in I8); amended in revision 3 (account kinds `human` · `agent` · `device`,
+  owner routing, sub-profile accounts; owner decisions D-18, D-27, D-28)
 * **Date:** 2026-12-12
 
 ## Context
@@ -92,6 +93,25 @@ agent has its own Vault subtree `plugins/<assistant plugin id>/agents/<agent-id>
 * Negative: core release A1 grows by the account state and key expiry; release B by the account kind and
   act-as; the users API needs a kind check on four routes; the Users page shows a new kind and a disabled state.
 * Negative: existing bot account must be migrated (disabled and its keys revoked in I3a, deleted after I8).
+
+### Amendment (revision 3)
+
+* **Account kinds** `users.kind` = `human` · `agent` · `device` (release B; if B is already cut, the kind `device`
+  ships in the next core release before I6b and H4). Every non-human account has a human `users.owner`; for a
+  device account no owning plugin is required.
+* **Device accounts** (owner decision D-18) name shared devices (wall tablets, kiosks). Like an agent account a
+  device account has no password, cannot log in, mint keys, fulfil secret requests or answer approvals; in
+  addition it holds no grants and is never in a requirement's audience. Its devices are enrolled by its owner with
+  a fresh session (`POST /api/devices/enroll/confirm {code, for_account}`, [ADR-0002](0002-device-credential.md)).
+  Phones never get a device account: they run as the signed-in user (D-28).
+* **Owner routing.** A notification addressed to an `agent` or `device` account is delivered to its owner by one
+  rule in the core notification router, audited as a routing decision (original addressee, resolved owner). This is
+  identity (who answers for an account), not assistant policy, which is why it is in the core.
+* **Sub-profile accounts.** Every sub-profile (`ai_profiles.parent_profile_id`, `kind` = `standard` or `voice`) is
+  its own account of kind `agent` with its own roles and Vault subtree; it inherits neither rights nor secrets from
+  its parent and uses the parent's secrets only through shares ([ADR-0006](0006-secret-references-and-broker.md)).
+  The voice sub-profile is created at the user's first phone voice turn ([ADR-0013](0013-voice-on-the-phone.md)).
+* The cluster version gate also covers device-account creation.
 
 ## Security notes
 

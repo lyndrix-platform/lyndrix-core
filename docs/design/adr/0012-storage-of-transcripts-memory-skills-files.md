@@ -78,7 +78,7 @@ Option 4. Every data class has exactly one source of truth; every other copy is 
 | Data class | Source of truth | Format | Other stores |
 |---|---|---|---|
 | (a) Run transcripts and run events | DB: `ai_run_transcripts`, `ai_run_events` (unchanged) | one SDK entry per row, exported as JSONL per session | later: closed conversations archived to the object store as compressed JSONL, DB row keeps a pointer |
-| (b) Curated memory | memory provider; built-in provider = DB documents | Markdown with YAML front matter, addressed by path, exported as a folder | external provider per user (e.g. Honcho); optional export to a user's own repository |
+| (b) Curated memory | memory provider; built-in provider = DB documents | Markdown with YAML front matter, addressed by path, exported as a folder | external provider per user; optional export to a user's own repository |
 | (c) Skills and connector definitions | git repositories, reviewed default branch | Agent Skills folder format; connector definitions as YAML files in the same layout | DB cache pinned to a commit |
 | (d) Workspace files and artifacts | code: git; artifacts, attachments, large tool outputs: blob store | plain files; blobs content-addressed by SHA-256 with a JSON manifest | workspace volume = cache; DB driver as default blob backend |
 | (e) Indexes (full text, later embeddings) | none, derived | — | DB full-text index; vector index later behind an interface |
@@ -114,7 +114,7 @@ class MemoryProvider(Protocol):
   a conflict that returns the current text to the agent or the UI (HTTP 409 / `If-Match` on the REST route).
   `create` relies on the unique key; `insert` at the end of a document is retried once by the server because it
   commutes. Several agents therefore write in parallel without locks; a lost update is impossible.
-* An external provider (e.g. Honcho) implements the same interface where it can; capabilities it lacks
+* An external provider implements the same interface where it can; capabilities it lacks
   (documents, export) are reported in `info` and the UI says so. The §9.2 rules (pending items from untrusted
   input, no secrets, no device values, family and personal memory separate) are enforced by the plugin
   **before** calling any provider.

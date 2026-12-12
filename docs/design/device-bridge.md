@@ -1040,8 +1040,9 @@ intent**. Selecting the app stays a user action in system settings.
     copy it needs is held in the app's keystore-protected storage, like the device key. No session → "unlock to use".
   * **Server caps for locked turns** (enforced by the assistant plugin): risk capped at `read`; tools tagged
     `personal` and device capabilities of medium or high risk refused; no approvals created or shown; no secret
-    popups. The plugin treats a missing flag as unlocked only for device-tagged sessions of app versions that send
-    it; older versions are treated as locked.
+    popups. App versions that support the switch always send the flag (true or false), and the plugin refuses a
+    turn without it from such a device (fail closed); older versions, whose assist entry stays disabled over the
+    keyguard, send none and are treated as unlocked (assistant-platform.md section 10.5).
   * **On the lock screen** no transcript and no answer text are shown; the screen shows a speaking indicator and
     plays the answer. Text is visible in the conversation after unlocking.
   * "Full access while locked" is later (D-33).
@@ -1255,7 +1256,7 @@ Numbers are stable; a decided row states the owner's answer in neutral words.
 | D-4 | Periodic (scheduled) sensor reports? | Decided: configurable, opt-in per sensor, interval in minutes set in the app, floor 15 minutes; operator switch default off (7.2, 8) |
 | D-5 | Background `auto` or `ask`? | Decided: every capability may answer completely in the background (`auto`) when the person picks it; `ask` stays preselected for medium/high (7.2) |
 | D-6 | PIN or approval on phones? | Decided: confirmation through the Android keystore with screen lock or fingerprint, bound to the account signed in on the device: the presence key (10, ADR-0014) |
-| D-12 | Who runs ntfy and the other operated services? | Decided: the owner and the operator run every service; the ntfy instance exists |
+| D-12 | Who runs ntfy and the other operated services? | Decided: the owner and the operator run every service |
 | D-13 | Location data to the external model provider? | Decided: possible only after the user's explicit opt-in: per-user setting `location_to_model` (`off` default, `coarse`, `precise`) (8) |
 | D-15 | Reference phone and who runs the on-device tests? | Decided: a current flagship phone on a current Android release, named by the owner; the owner tests |
 | D-18 | Device identity for shared devices; phone voice principal | Decided: shared devices (wall tablets) get their own device account with a human owner (release B, section 6); phone voice runs as the signed-in user from the first version (11.1, D-28) |

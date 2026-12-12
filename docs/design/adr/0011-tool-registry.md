@@ -118,11 +118,12 @@ Option 3.
 
 * **Approvals only in Lyndrix** (owner decision D-27). `gateway_approvable` is removed from the descriptor and from
   `ai_approvals`; the name is reserved and a descriptor that sets it is refused. A new decision channel **app,
-  device-confirmed** (I6b) uses the user-presence key of [ADR-0014](0014-user-presence-confirmation.md): native
-  screen from the server preview bound to `approval_hash`, a presence challenge over
-  `{purpose: "approval", approval_id, approval_hash, decision}`, a keystore signature with per-use user
-  authentication, accepted only with the approver's device-tagged web session and `verify_presence` returning the
-  same user. `ai_approvals` gains `presence_policy`, `decided_device_id` and `presence_challenge_id` (in the I3b
+  device-confirmed** (I6b) uses the user-presence key of [ADR-0014](0014-user-presence-confirmation.md): a
+  presence challenge with `payload_hash = SHA-256(JCS{approval_id, approval_hash})` whose `display` carries the
+  server preview bound to `approval_hash`, rendered by a native screen; the device signs
+  `JCS{purpose, challenge_id, nonce, payload_hash, decision}` after a per-use user authentication; accepted only with
+  the approver's device-tagged web session and `verify_presence(challenge_id, signature, decision)` returning the
+  same user and decision. `ai_approvals` gains `presence_policy`, `decided_device_id` and `presence_challenge_id` (in the I3b
   DDL). Per profile `destructive_requires_presence` (default true). The decision and consumption predicates stay
   single conditional statements ([assistant-platform.md §5.5–5.6](../assistant-platform.md#55-approval-binding)).
 * **Connector catalog repository** (owner decisions D-21, D-34). Connector definitions live in a git repository
