@@ -7,9 +7,9 @@
 
 * No push code exists. The app declares only `INTERNET`; FCM Gradle wiring exists but there is no Firebase project or
   `google-services.json` (two flavors would need two client entries).
-* An ntfy application definition exists internally, unpinned, with no documented access control. The backend and UI are
-  reachable only from the home network or a VPN, so with content-free pushes the phone cannot fetch content off
-  network with either provider. FCM's "works anywhere" advantage does not apply to a content-free design.
+* A self-hosted ntfy server is the intended push server; it must be hardened for this use (authentication, access
+  rules, pinned version, a named owner) before I1. Backend and UI of the reference deployment are reachable only from
+  a private network, so with content-free pushes the phone cannot fetch content off network with either provider. FCM's "works anywhere" advantage does not apply to a content-free design.
 * UnifiedPush (spec AND_3.1.0): distributor app required on the phone; message 1 to 4096 bytes; the spec requires an
   RFC 8291 encrypted body; connector 3.x delivers through a `PushService` subclass. A UnifiedPush broadcast is not
   on the platform's list of exemptions for starting a foreground service from the background.

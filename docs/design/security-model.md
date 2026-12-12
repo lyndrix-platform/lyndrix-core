@@ -151,7 +151,7 @@ removed in I3.
 | Tool policy, risk floor | core tool index (path confinement, method floor) and control plane (risk, approval) | a descriptor pointing at another plugin or claiming `read` for `DELETE`: rejected by the index; plugins may only raise risk |
 | Approval binding | control plane, `approval_hash` check before execution | changing arguments after approval: hash mismatch → denied; replay: single use, conditional update |
 | Approver authentication | control plane approval route | gateway members or agents approving: approvers must be authenticated, mapped human users holding the right; agent accounts cannot answer approvals |
-| Elevation (PIN) | PIN contract, control plane | PIN elevation is **not in use** today and is not offered on phones in v1; without a configured PIN plugin there is no elevation |
+| Elevation (PIN) | PIN contract, control plane | PIN elevation is not configured end to end today and is not offered on phones in v1; without a configured PIN plugin there is no elevation |
 | Secret substitution | control plane secret broker | a reference used for a foreign host or another tool argument: substitution only for a matching `allowed_uses` entry, otherwise audited refusal |
 | Secret disclosure | broker + execution backend | env/file injection of a secret not flagged `disclose_to_agent`: refused; flow C grants never permit env/file use |
 | Secret fulfilment | AI-Assistant plugin fulfil route | Basic, API keys, agent accounts, users outside the workspace: route requires a human web session with the grant right for that workspace |
@@ -218,8 +218,8 @@ predicate>`** with a rowcount check, never read-modify-write:
 
 | Transition | Predicate |
 |---|---|
-| device request `queued → delivered → answered → read / timeout / revoked` | `WHERE id=? AND state=?` |
-| response read-and-wipe | `UPDATE … SET response=NULL, state='read' WHERE id=? AND state='answered'` |
+| device request `pending → delivered → answered → consumed` (or `denied` / `expired`) | `WHERE id=? AND state=?` |
+| response read-and-wipe | `UPDATE … SET response=NULL, state='consumed' WHERE id=? AND state='answered'` |
 | grant revoke (wins every race) | unconditional off; answer path re-checks `WHERE grant active` |
 | approval decision (first decision wins) | `WHERE id=? AND state='pending' AND approval_hash=?` |
 | approval consumption (single use) | `WHERE id=? AND state='approved' AND used=0` |

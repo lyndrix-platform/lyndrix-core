@@ -87,12 +87,12 @@ G0 verify and decide ─┬─► I1 push to phone ─► I2 consent + location 
 | **I1** | Push to the phone: device registry, device key kind, enrollment with pairing, capability index, router audience metadata; `device-bridge` plugin with one transport; app native bridge with key storage and receiver; UI device list and push preferences | core, device-bridge (new), app, UI | **bump A** | a real notification on a real phone, read state synchronised across clients |
 | **I2** | Grants with device-side authority, request queue with sealed responses, audit, status list, location (`ask` mode first, `auto` as opt-in) | core, device-bridge, app, UI | additive to bump A | revoke, offline, denied, late-answer matrix green on the simulator and on the phone |
 | **I2b** | Battery, network, activity, steps | device-bridge, app | none | per capability: checklist green |
-| **I3** | Assistant control plane on every instance and run queue on runners; persisted approvals bound to arguments; agent identity per session through delegated tokens; no Lyndrix key in the agent container; plaintext vault spaces removed | core, ai-assistant | **bump B** | chat works on every instance; runner loss pauses runs only; red-team set for the broker green |
+| **I3** | Assistant control plane on every instance and run queue on runners; persisted approvals bound to arguments; a default profile account, sessions act as that agent on behalf of the user through delegated tokens; no Lyndrix key in the agent container; plaintext vault spaces removed | core, ai-assistant | **bump B** | chat works on every instance; runner loss pauses runs only; red-team set for the broker green |
 | **I4** | Tool registry: descriptors from plugins, core index, generated MCP endpoint; first adopters | core (index, in bump B), ai-assistant, adopter plugins | bump B | generated catalogue replaces the hard-coded one; names stable |
 | **I5** | Secret popup and key-value editor; broker substitution with allowed uses; egress proxy for model and git credentials | ai-assistant, UI, app (popup) | bump B | leak tests green |
 | **I6** | Voice session broker and chat endpoint in the assistant plugin; push-to-talk on the phone (external gate: one additive message in the voice pipeline's protocol) | ai-assistant, app, UI | none | one voice turn on the phone at house level |
 | **I7** | Android assistant listing driven by the runtime capability | app | none | the app appears in and disappears from the system list with the capability, or the accepted fallback is documented |
-| **I8** | One service account per profile, delegation records, audit envelope everywhere | core (in bump B), ai-assistant | bump B | one profile runs end to end as `agent:` with expiring credentials |
+| **I8** | Every profile as its own service account with lifecycle and its own vault subtree; audit envelope everywhere | core (in bump B), ai-assistant | bump B | one profile runs end to end as `agent:` with expiring credentials |
 | **H0** | Read-only inventory of the external agent's actual use, on the owner's order | none | none | inventory report; ADR-0009 decided |
 | **I9–I11** | Chat product v1; workspaces and tasks on the one backend; memory, skills, schedules, gateways | ai-assistant, UI | none | per step, see [assistant-platform.md](assistant-platform.md) |
 | **H1–H6** | Shadow run, switch per channel with rollback, soak, decommission | ai-assistant, operations | none | per step, see [assistant-agents.md](assistant-agents.md) |
@@ -104,7 +104,7 @@ Core API changes are batched into two bumps:
 
 | Bump | Contains | Needed by |
 |---|---|---|
-| A "devices" | `devices` component (registry, device key kind, grants, request queue, audit, capability index), `ctx.devices`, `ctx.set_device_capability`, `ctx.register_push_provider`, router audience metadata, sensitive bus topics | I1, I2 |
+| A "devices" | `devices` component (registry, device key kind, grants, request queue, audit, capability index), `ctx.devices`, `ctx.set_device_capability`, `ctx.register_push_provider`, router audience metadata, sensitive bus topics with prefix matching, session marker on the API identity (`is_session`, `issued_at`) | I1, I2 |
 | B "assistant surfaces" | `ctx.secrets` confined to the plugin's vault subtree, service accounts of kind `agent`, `expires_at` on API keys, delegated tokens, `ai_tools_route` with the tools index | I3, I4, I5, I8 |
 
 Rules for every increment: its own branch and pull request per repository; tests and CI green; code scanning
@@ -180,3 +180,4 @@ The design uses the stated default until the owner decides otherwise. Details ar
 | D-13 | Location data to the external model provider | Only coarse or place-name summaries, opt-in per person | 1, 2 |
 | D-14 | Where transcripts, memory and skills live | In the Lyndrix database | 2, 3 |
 | D-15 | Reference phone and who runs the device checklists | The owner's phone; checklists run by the owner | 1 |
+| D-16 | How the inventory H0 may read the external agent's actual use without touching it | The owner runs the upstream export and status commands and hands over a redacted result | 3 |

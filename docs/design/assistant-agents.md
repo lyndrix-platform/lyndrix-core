@@ -59,7 +59,9 @@ agent ◄── tool result {state: "fulfilled", ref: "vault:<name>"} (on its ne
 
 Step by step:
 
-1. The agent calls the tool `secret_request` (generated from the tool registry, risk `write`). The control plane
+1. The agent calls the tool `secret_request` (generated from the tool registry). It only creates a request record;
+   the human's answer in the popup is the gate, so the call itself needs no approval, also with `on_behalf_of =
+   none`. Quotas apply. The control plane
    validates it, enforces the quotas and creates the request record. The agent receives `{request_id, state:
    "pending"}`.
 2. The plugin notifies the people who may fulfil (owner of the profile, members of the workspace holding the
@@ -408,3 +410,4 @@ release per Lyndrix rules, one merge = one deploy and a check; core changes to p
 | D-11 | Model credentials: API key per profile with cap vs subscription login | API key per profile + monthly cap |
 | D-12 | Owners for ntfy, the memory service, the agent runtime, Coder | one named owner each before I1 (ntfy) and before H1 (others) |
 | D-14 | Transcripts/memory/skills in the Lyndrix DB | memory, skills, schedules: DB; transcripts: DB (C-scoped) |
+| D-16 | How H0 may read the external agent's actual use (section 5.4) | the owner runs the upstream export and status commands and hands over a redacted result |

@@ -68,7 +68,7 @@ Increments: G0 spikes, I1 push, I2 consent + location, I2b more sensors, I6 voic
 | Capabilities | `ModuleManifest` has no device field; unknown fields are dropped by older cores (`getattr`-guard). Precedents: `panels`, `ai_instructions_route`, `register_nav_entries` (per instance). |
 | App | Capacitor 7 (`^7.0.0`), remote-loaded UI, `BackendSwitcherPlugin` (`getServerUrl`, `setServerUrl`, `resetServerUrl`, `getInfo`: version only). Only `INTERNET` declared, `allowBackup="true"`. Tags are `v0.2.0` and `v0.2.1`; 0.3.0 is not tagged. The only workflow is `release.yml` (tag-triggered); unit tests never run on PRs. |
 | Voice | Tablet clients are server-side instances per `client_id`; wake word is server-side; no push-to-talk message in protocol v0. A session endpoint `POST /jarvis/session` exists in the wall-dashboard plugin. |
-| PIN elevation | Voice-side code is merged and deployed; the PIN plugin is installed and configured on the Kubernetes instances only; the voice-side keys are placeholders. **PIN elevation is not in use.** |
+| PIN elevation | The PIN approval plugin and the voice-side code exist and are released; the elevation path is not configured end to end (the voice side has no keys). **PIN elevation is not in use**, and this design does not rely on it. |
 | AI-Assistant plugin | Claude Code in a sandboxed runner, text chat; no voice code. Its role in this design: [assistant-platform.md](assistant-platform.md). |
 
 ## 4. Architecture
@@ -136,7 +136,7 @@ route identity; the actor is derived by the core ([ADR-0004](adr/0004-principal-
 | `GET /api/devices`, `PATCH`/`DELETE /api/devices/{id}` | owner session; admin may list and revoke only | list, rename, set primary, revoke |
 | `GET /api/devices/capabilities` | any session | capability index: label, risk class, modes, `requested_by[]` with reasons, `min_bridge_api` |
 | `GET /api/devices/{id}/grants` | owner | per-capability, per-actor grant view (server cache + `reported_at`) |
-| `PUT /api/devices/{id}/grants` | owner; **may only set `off`** | instant off; an `on` has no effect (it is not accepted) |
+| `PUT /api/devices/{id}/grants` | owner | instant `off` for any capability; `on` is accepted only for `low`-risk capabilities and refused for `medium`/`high` (those are switched on on the device, section 7.2) |
 | `GET /api/devices/{id}/audit` | owner sees details; admin sees counts only | status history |
 | `POST /api/devices/requests` | principal with `device:request` and a grant | one request (the HTTP facade); blocks up to `timeout` <= 45 s and returns the result |
 | `PUT /api/devices/self/push` | device key | register or replace the push endpoint (validated, section 9) |
@@ -210,6 +210,11 @@ calls plugin routes. It expires 90 days after the last heartbeat, and when its u
 5. Native stores the key (below). The WebView never sees it. After login in the app, the UI asks native to
    `POST /self/sessions` for the new session key, tagging it with the `device_id`; revoking the device ends those
    sessions.
+
+The confirm form shows the device name and platform from the pairing row and the fixed text "Only enter a code that this
+phone is showing right now"; this is the defence against an attacker who starts a pairing on their own device and
+talks the user into typing the code. The route checks the identity's `is_session` and `issued_at` fields
+([security-model.md](security-model.md) section 2; the session marker on `ApiIdentity` is part of bump A).
 
 Limit stated honestly: the code proves a human holds the enrolling app instance; an attacker with a fresh stolen
 session who also runs their own client can still enroll. The compensating controls are the fresh-login rule, the
