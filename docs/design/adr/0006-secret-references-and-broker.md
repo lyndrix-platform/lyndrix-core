@@ -1,8 +1,8 @@
 # ADR-0006: Secret references and the secrets broker
 
-> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
+> Revision 3 — owner decisions of the first decision round applied; under review. Not implemented.
 
-**Status:** accepted (supervisor decision within design revision 2)
+**Status:** accepted (supervisor decision within design revision 2); amended in revision 3 (shares, model access, intake grant; owner decisions D-8, D-11, D-26)
 **Date:** 2026-12-12
 
 ## Context
@@ -73,6 +73,34 @@ Option 3.
   the boundary.
 * Vault spaces are removed in I3a. Delivery flows (popup, key-value editor) are part 3.
 
+### Amendment (revision 3): shares, model access, intake
+
+* **Shares** (owner decisions D-9, D-11, D-26). A share is a reference grant, never a copy:
+  `ai_secret_shares (id, secret_id, grantee_profile_id, granted_by, allowed_uses, expires_utc, state, created_utc)`,
+  at most one active share per secret and profile. The secret's `share_policy` (`none` default, `own_profiles`,
+  `on_request`) is set only by its human owner. The broker resolves a share **at call time** (own secret first, then
+  an active, unexpired share of the run's profile; principal = the grantee profile's owner; use within the
+  intersection of the share's and the secret's current `allowed_uses`); a share never permits env/file disclosure;
+  no share of a share; deleting or expiring the secret revokes its shares in the same transaction, a replaced value
+  is what the share resolves from then on; revoke wins; audit names secret owner, share and user. Same-owner shares
+  in I5, other users' profiles and agent-requested shares (`assistant_secret_share_request`, an approval of kind
+  `builtin` decided only by the secret's owner) in I8. The constraints recorded for flow C (part 3) are implemented
+  by this model: the share id is bound to the receiving profile, cascade on revoke, no grants of grants, policy set
+  only by the human. Details: [assistant-platform.md §6.1–6.2](../assistant-platform.md#61-shares).
+* **Model access** (owner decision D-11) is a secret per profile with a `model_provider` use (`provider`,
+  `models[]`) and an optional `spend_cap_month`; it is resolved only by the egress proxy and by the direct runtime
+  ([ADR-0013](0013-voice-on-the-phone.md)), shareable like any other secret; spend counts against the using
+  profile's cap and the owning secret's cap. A second new use kind, `git` (`host`, `repository`, `ref_pattern`),
+  limits a git credential, for example to `proposal/*` branches of the connector catalog
+  ([ADR-0011](0011-tool-registry.md)).
+* **Intake grant** (owner decision D-8, no rotation at the move). The owner creates in the UI a one-time intake for
+  a target profile (expected names, each with its `allowed_uses`, and an expiry in hours); the plugin issues an
+  endpoint key (kind `endpoint`, exact prefix `/api/plugins/lyndrix.plugin.ai_assistant/secrets/intake`, scope
+  `plugin:lyndrix.plugin.ai_assistant:secrets:intake`, expiry = the intake's); the migrating side posts
+  `POST …/secrets/intake {name, value}` once per name; write-only; each name accepted once (conditional insert into
+  `ai_secret_intake_items`); audited by name; values never pass through a chat, a model context or a run.
+  Details: [assistant-platform.md §6.4](../assistant-platform.md#64-intake-grant-moving-credentials-without-rotation).
+
 ## Consequences
 
 * Positive: "the model never sees the value" becomes true for every non-disclosed secret. A leaked
@@ -87,11 +115,18 @@ Option 3.
   where it goes, and a header use must name its methods and paths. From I3c until I5 only
   proxy-configured model/git credentials are available to runs.
 * Negative: the egress proxy is a new component per runner host that must be operated (owner: D-12).
+* Residual (revision 3, shares across users): a share lets another user's agent act with the owner's credential
+  within the shared uses; bounded by the owner's choice of uses, the principal rule, the grantee's own rights,
+  approvals and audit, not by the credential's own system.
+* Residual (revision 3, no rotation at the move, D-8): moved values keep their validity; plaintext copies that
+  existed before the move stay working credentials until they are removed at H6 on the owner's order.
 
 ## Security notes
 
 * Scrubbing of results (exact, base64, hex, URL-encoded forms) stays as hygiene and is tested as such.
 * Vault unreachable or metadata missing → resolution fails closed; errors never contain reference values.
+* Share row missing, revoked, expired or unreadable → no use matches (fail closed). The red-team set gains the share,
+  share-request, intake and model-access cases of [assistant-platform.md §6.5](../assistant-platform.md).
 * An egress proxy compromise exposes every value it fetched since its start: runbook in
   [security-model.md, section 10](../security-model.md) (rotate them all).
 * Plugins are trusted code: a malicious plugin can read Vault directly. This ADR protects against agents,
@@ -100,7 +135,8 @@ Option 3.
 ## Revisit triggers
 
 * The core issues per-plugin Vault tokens (then real Vault policies per agent become defence in depth).
-* Agent-to-agent grants (flow C) are taken up.
+* Sharing of workspace secrets or of per-profile MCP servers is asked for (not in v1).
+* A second model provider is attached (I12): the `model_provider` use gains provider-specific fields.
 * A tool class needs a secret in a place neither a tool argument nor an HTTP header can carry.
 
 ## Links
@@ -108,6 +144,7 @@ Option 3.
 * [assistant-platform.md, section 6](../assistant-platform.md) · [assistant-agents.md](../assistant-agents.md)
   (delivery flows) · [security-model.md](../security-model.md) (sections 1, 5, 7, 8)
 * [ADR-0008](0008-execution-backend.md) (egress proxy) · [ADR-0011](0011-tool-registry.md) (broker sequence)
+* [ADR-0013](0013-voice-on-the-phone.md) (direct runtime as a model-access consumer)
 * Security review findings C2, W2, W11, M9; architecture review A-M9. Review 2: S2-H4, S2-H7, S2-M12,
   S2-M13, R2-W3; A2-M12, A2-m3.
 * "Connect Claude Code to an LLM gateway" (Claude Code documentation): the client is pointed at a gateway

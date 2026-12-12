@@ -1,8 +1,8 @@
 # ADR-0008: One execution backend – containers on the runner's Docker host first
 
-> Design proposal, revision 2.2 — three review rounds applied; no open critical finding or blocker; implementation starts after the owner's approval. Not implemented.
+> Revision 3 — owner decisions of the first decision round applied; under review. Not implemented.
 
-**Status:** accepted (supervisor decision within design revision 2; revised in 2.2)
+**Status:** accepted (supervisor decision within design revision 2; revised in 2.2); amended in revision 3 (backend contract, conformance suite, engine-neutral `RunSpec`, `ModelProvider` at the proxy; owner decisions D-20, D-23)
 **Date:** 2026-12-12
 
 ## Context
@@ -96,6 +96,43 @@ Option 3.
 * The v1 code environment is this container with a workspace volume. The development host, Coder and
   Kubernetes sandboxes are later, each behind preconditions (security notes; D-20).
 
+### Amendment (revision 3): backend contract and conformance
+
+Owner decision D-20: the container host is today's backend, and the backend must stay modular enough to switch to
+Kubernetes-native execution or a workspace manager. The `ExecutionBackend` interface stays as it is; three rules
+are added.
+
+* **`RunSpec` carries no container-engine-specific field.** It holds `run_id`, `kind`, `image_digest`, `limits`
+  (cpu, memory, pids, wall clock), `volume`, `egress` (the proxy address that must be the only way out), `env_file`
+  (delivered without a command line), `labels` and `bridge` (`attach` or `unix_socket`). Network names, capability
+  lists, security-option strings, mount syntax, namespaces and pod fields live only inside a backend.
+* **Contract table** (normative for every backend):
+
+| Guarantee | Container host (v1) | Kubernetes-native (later) | Workspace manager (later) |
+|---|---|---|---|
+| Volume | engine volume per workspace (host-bound) or ephemeral per run | persistent volume claim per workspace or ephemeral volume | the manager's workspace storage, one per Lyndrix workspace |
+| Network isolation | per-run internal network or inter-container traffic off; only the proxy port reachable | default-deny network policy; egress only to the proxy | template network rules; egress only to the proxy |
+| Bridge channel | attach/exec stream or per-run Unix socket; no listener | pod attach/exec through the runner component; no listener | the manager's exec channel through the runner component; no listener |
+| Egress proxy placement | one proxy container per runner host | proxy in the run namespace, reachable only from run pods | proxy reachable only from workspaces of the template |
+| Limits | CPU, memory, pids at create; wall clock by the worker | pod limits and namespace quota; wall clock by the worker | template quotas; wall clock by the worker |
+| Image pinning | pre-pulled by digest | by digest; admission refuses tags | template pins the digest |
+| Credentials in the zone | none (placeholders only) | none; no service-account token mounted | none; no manager token in the workspace |
+| Cleanup | `stop`, `list_active` by labels, orphan sweep | job TTL, `list_active` by labels | stop/delete through the manager API, `list_active` by labels |
+| Create rights | the core socket manager on runner hosts (trust statement) | a **runner component** with namespaced rights; the core never gets pod-create rights | a runner component with a template-scoped token |
+
+* **Conformance suite.** Every backend passes one suite in CI against a real instance before it may claim a run:
+  no credential in the zone, no reachability except the proxy port, bridge channel without a listener and run id
+  from the channel, limits enforced, image only by digest, `list_active` complete after a worker restart, cleanup
+  of ephemeral volumes, `RunSpec` round trip without engine fields. A backend that fails an item is not enabled.
+* **Model calls.** The proxy's model route calls the `ModelProvider` interface (owner decision D-23,
+  [assistant-platform.md §4.8](../assistant-platform.md#48-model-provider-interface)) for the endpoint allow-list,
+  the model check, the credential header and usage parsing; v1 has one implementation and translates nothing.
+* **The direct runtime is not a backend.** Profiles with `runtime: direct` run their model loop inside the
+  plugin's control plane on any instance, with no workload, no container and no built-in tools; it implements no
+  part of `ExecutionBackend` and needs no conformance run. It is decided in
+  [ADR-0013](0013-voice-on-the-phone.md) and described in
+  [assistant-platform.md §4.7](../assistant-platform.md#47-direct-runtime).
+
 ### Proxy contract
 
 Each row is verified in I3c unless a documentation reference settles it.
@@ -142,16 +179,17 @@ Each row is verified in I3c unless a documentation reference settles it.
 
 ## Revisit triggers
 
-* The runner role moves into the cluster → Kubernetes jobs as second backend.
-* Coder is in active use and meets the preconditions → third backend.
-* The development-host preconditions are met and the owner asks for it (D-20).
+* The runner role moves into the cluster → Kubernetes-native jobs as second backend (contract row and conformance
+  suite).
+* A workspace manager is in active use and meets the preconditions → third backend.
+* The development-host preconditions are met and the operator profile moves (later increment I10b, D-20).
 * A Docker host's capacity is not enough for concurrent runs.
 * A proxy-contract row fails its I3c verification.
 
 ## Links
 
 * [assistant-platform.md, sections 4.3–4.6 and 8.4](../assistant-platform.md) · [ADR-0007](0007-assistant-placement.md)
-  · [ADR-0006](0006-secret-references-and-broker.md)
+  · [ADR-0006](0006-secret-references-and-broker.md) · [ADR-0013](0013-voice-on-the-phone.md) (direct runtime)
 * [security-model.md](../security-model.md) (sections 1, 3, 10, 11)
 * Agent SDK documentation: "Work with sessions", "Persist sessions to external storage", "Handle approvals
   and user input", "Configure permissions". Claude Code documentation: "Connect Claude Code to an LLM
