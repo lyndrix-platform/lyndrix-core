@@ -31,9 +31,23 @@ nav:
   - Plugin Development: plugins.md
   - Plugin Test Bench: plugin-test-bench.md
   - Design Notes:
+      - Overview and plan: design/index.md
+      - Security model: design/security-model.md
       - Device Bridge (push, sensors, voice): design/device-bridge.md
-      - Assistant Platform (chat, workspaces, tools): design/assistant-platform.md
-      - Assistant Platform, part 3 (secrets, agent identity, Hermes): design/assistant-agents.md
+      - Assistant Platform (runtime, chat, tools, secrets): design/assistant-platform.md
+      - Assistant Agents (secret delivery, identity, migration): design/assistant-agents.md
+      - Decision records:
+          - "0001 Device registry and consent in core": design/adr/0001-device-registry-and-consent-in-core.md
+          - "0002 Device credential": design/adr/0002-device-credential.md
+          - "0003 Push transport": design/adr/0003-push-transport.md
+          - "0004 Principal model": design/adr/0004-principal-model.md
+          - "0005 Agent identity": design/adr/0005-agent-identity.md
+          - "0006 Secret references and broker": design/adr/0006-secret-references-and-broker.md
+          - "0007 Assistant placement": design/adr/0007-assistant-placement.md
+          - "0008 Execution backend": design/adr/0008-execution-backend.md
+          - "0009 External agent integration": design/adr/0009-hermes-integration.md
+          - "0010 Voice home": design/adr/0010-voice-home.md
+          - "0011 Tool registry": design/adr/0011-tool-registry.md
   - Core Components:
       - Overview: core-components/index.md
       - Event Bus: core-components/event-bus.md
