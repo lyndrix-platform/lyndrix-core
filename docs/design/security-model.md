@@ -62,7 +62,7 @@ Stated risk of phone voice from I6 until the switch (owner decision D-28; [devic
 client of the existing voice pipeline, whose brain stays the external agent at house level. Until the voice channel
 switches to the plugin endpoint (I11 / H4), a phone therefore has the rights of a wall tablet. Mitigations: a ticket
 only for a web session tagged with an enrolled device, the device unlocked, push-to-talk, no PIN elevation on
-phones, backend reachability as D-2 decides.
+phones, the backend and the voice server are reachable only from the private network until the owner decides otherwise (same default as D-2).
 
 Consequence of the device-local grant design (residual, also in [device-bridge.md §7.2](device-bridge.md#72-rules)):
 a backend that is compromised **as a whole** can use the grants that already exist **on its own origin** in `auto`
@@ -76,7 +76,7 @@ device-local request log, `ask` as the default for high-risk capabilities, revok
 | Browser / app WebView (remote-loaded UI) | presenting the user's own session; showing popups rendered from server records; posting approvals with the web session | another user's data; deciding medium/high device grants; changing the origin, enrollment, a grant or a mode without a native screen |
 | App native layer (device) | device-local grants keyed by `(origin, device_id)` (authoritative for medium/high), local request log, Keystore-held device key; checking that bridge calls come from the main frame of the enrolled origin | being evidence for authorization decisions (statement 4); the credential or grants of another origin or enrollment; approving tool calls |
 | Core process incl. plugins | policy, consent bookkeeping, audit, Vault access, minting act-as handles; on runner hosts the container-engine socket | nothing is hidden from it; it is the platform (statement 1) |
-| Assistant control plane (plugin, any instance) | the policy enforcement point for agent actions; validating descriptors; holding an act-as handle for the length of one tool call | values of secrets beyond one substitution; long-lived credentials |
+| Assistant control plane (plugin, any instance) | the policy enforcement point for agent actions; validating descriptors; holding an act-as handle for the length of one HTTP request of a tool call | values of secrets beyond one substitution; long-lived credentials |
 | Runner worker (plugin code on a runner instance) | starting run containers; deriving `run_id` from the channel it opened (engine attach/exec stream or a Unix socket on a per-run tmpfs mount, never a network connection); the per-run bridge key; writing transcripts and run events; the reply key of a device tool call | trusting any run id, approval or event the container sends; joining an agent network |
 | Run container (agent process **and** in-container bridge: one zone) | executing model-chosen actions inside its workspace volume | Lyndrix credentials, undisclosed secrets, model or git credentials (the egress proxy adds them); reaching other containers |
 | Egress proxy (outside the agent container) | adding model and git credentials per request; enforcing host rules, the egress allow-list and spend reservations | deciding tool policy; storing request bodies; keeping a value beyond one request; reaching internal ranges or the platform's own services; reaching a run's bridge (the bridge listens on no network interface) |
@@ -244,7 +244,7 @@ section 11 (I3a).
 | Origin and enrollment changes | app native layer | the page calling `setServerUrl` or `beginEnrollment()`: each needs a native confirmation dialog that shows the origin (app change in I1); no bridge method mutates a grant, a mode or the origin without a native screen the user operates; `DeviceBridge` methods accept calls only from the main frame whose origin equals the enrolled origin, independent of the app framework version |
 | Device consent, low | core `devices` request queue | another plugin claiming a different requester: the actor is stamped by `ctx.devices`, not passed |
 | Device credential fencing | core `authenticate_request`; cluster version gate | using a device key on other routes: device-kind keys are refused outside `/api/devices/self/*`; an instance on an older core that ignores the kind: enrollment and `kind=device` keys are refused until every live instance (state not `dead`) reports a core version ≥ A1; an instance with a NULL `core_version` counts as below every release; a later rollback below A1: the rollback procedure suspends device keys and revokes the sessions and keys of disabled accounts and expired keys first ([device-bridge.md §5.7](device-bridge.md#57-core-releases-and-the-version-gate)) |
-| Endpoint key fencing (release B) | core `authenticate_request` (same code path as the device fence) | a key issued by `ctx.service_accounts.issue_key` used on a route that only authenticates: such keys are of reserved kind `endpoint` and carry one allowed path prefix (the MCP endpoint, `…/v1/chat/completions` or `…/voice/sessions`); `authenticate_request` refuses them on any other path |
+| Endpoint key fencing (release B) | core `authenticate_request` (same code path as the device fence) | a key issued by `ctx.service_accounts.issue_key` used on a route that only authenticates: such keys are of reserved kind `endpoint` and carry an allow-list of one or two exact route prefixes of the issuing plugin, never a plugin-wide prefix (the MCP endpoint; `…/v1/chat/completions`; for the voice server `…/voice/sessions` and `…/v1/chat/completions`; for a kiosk `…/voice/tickets`); `authenticate_request` refuses them on any other path |
 | Enrollment | core `devices` enrollment route | Basic, scoped or non-session keys, agent accounts, disabled accounts, stale sessions: route requires `is_session`, `issued_at` ≤ 10 min, an enabled human account, plus the native pairing code |
 | Push recipients | core bell visibility function, called by the router and again by the push adapter at send time | a second visibility implementation that drifts: there is none; the adapter re-checks with the same core function |
 | Push content | app | a forged or replayed push: every message is RFC 8291-encrypted, the app drops what it cannot decrypt (and does not treat it as a wake); deeplinks open only in-app routes of the enrolled origin, never an external URL |
@@ -272,7 +272,7 @@ section 11 (I3a).
 | Voice ticket | assistant plugin (issuer) and voice instance | replay: the voice server presents the ticket to the assistant plugin (`POST …/voice/sessions {ticket}`), which verifies signature, `aud`, `exp` and consumes the `jti` by conditional insert in `ai_voice_ticket_jti` (cluster-safe); a ticket naming another device: `user` is the session's user and `device_id` the `device_id` tag of the presenting web session, a tablet's `client_id` comes from the kiosk key's mapping, and request bodies never set `user`, `device_id` or `client_id`; an untagged session gets no phone ticket; each voice instance accepts only tickets whose `device_id` equals its own client id; a standing handle: absolute lifetime (default 30 min) on top of the idle expiry, revoked with its device, its user and the voice server's key, accepted only together with that key's `key_id`; key distribution: public `GET …/voice/jwks` with key id and overlap on rotation |
 | Memory writes | plugin memory writer | an injected "fact": pending items shown as plain text with source run and "contains text from <source>", no bulk confirm, expiry after 7 days; `none` runs cannot write user memory; device values refused |
 | Admin limits | core `devices` routes, users API, plugin routes | admin enabling a grant: server cannot switch grants on; admin minting a key for an agent account: refused for kind `agent`; device keys are hidden from the users API key list and revoked only through the devices API |
-| Trust-base tools | broker, core descriptor list | an agent upgrading plugins: the core descriptors for plugin upgrade and plugin operations are `destructive`, never offered to `none`, voice or gateway profiles, never `gateway_approvable` and never covered by "allow always" |
+| Trust-base tools | broker, core descriptor list | an agent upgrading plugins: the core descriptor for plugin upgrade, and any write route of plugin operations, is `destructive`; the read-only operations-status tool keeps risk `read`; none of them is offered to `none`, voice or gateway profiles; the destructive ones are never `gateway_approvable` and never covered by "allow always" |
 
 ## 4. Data classification
 
@@ -312,7 +312,7 @@ Rules:
 | DB unreachable | device requests → `no_consent`; tool calls fail; approvals and secret fulfilment refuse (503) |
 | Vault unreachable | secret resolution fails, the tool call fails, the error never contains a value; fulfilment answers 503 and the submitted value is dropped, not cached |
 | Account disabled (`users.disabled_at` set) | refused at key verification (`verify()`), HTTP Basic (`verify_local_login`), external-directory login (LDAP/OIDC) and the UI storage session; `act_as` refuses it as agent or as `on_behalf_of`; schedules it owns stop at the next tool call. Instances below A1 do not enforce `disabled_at`; a disable takes full effect once every instance runs A1 (mixed-version residual) |
-| Cluster version gate not met (a live instance, i.e. one whose state is not `dead`, below the release that carries the feature; a NULL `core_version` counts as below every release) | enrollment, `kind=device` keys and agent-account creation are refused |
+| Cluster version gate not met (a live instance, i.e. one whose state is not `dead`, below the release that carries the feature; a NULL `core_version` counts as below every release) | enrollment, `kind=device` keys, agent-account creation and `kind=endpoint` key issuance are refused |
 | Act-as handle unknown, used in an earlier request, expired, or presented over the network | 401; the tool call fails |
 | Endpoint key on a path outside its prefix | 401/403 |
 | A write tool before `ai_approvals` exists (I3a) | the broker forces `dry_run: true`; the call returns a preview only |
@@ -484,6 +484,7 @@ settings; the counting place is normative.
 | Secret requests per agent | 3 pending, 10 per day, duplicates by name collapse | `ai_secret_requests` rows |
 | Own-password checks at fulfilment | 5 per user per day; a match is answered with the generic refusal, revokes all other sessions of the user, notifies the user and is audited | fulfilment audit rows |
 | Pending approvals per run | 5 | `ai_approvals` rows |
+| Pending approvals per MCP caller key | 5 | `ai_approvals` rows (`caller_key_id`) |
 | Act-as handles per agent | 600 per hour **per instance** (one handle per HTTP request; a multi-request tool counts each) | in-memory counter on each instance |
 | Gateway inbound | 20 messages per sender per minute, 300 per channel per hour | conversation message rows |
 | OpenAI-compatible endpoint | 60 requests per client per minute, cost cap per client | request rows at the plugin |
@@ -596,6 +597,7 @@ Each group must pass before the named increment ships (increments in [index.md](
 | I3a | delegated call to a route that reads `identity.username`; to a route with `_require_unscoped` | sees the agent account; refused |
 | I3a | human account named with `:` or starting with `agent-` | refused from release B; existing ones reported at migration |
 | I3a | mixed-version fence: agent-account creation with one instance below B | refused |
+| I3a | mixed-version fence: endpoint-key issuance with one instance below B | refused |
 | I3a | catalog write tool with `dry_run: false` before I3b; catalog tool without a mapping-table entry | forced to `dry_run: true`; not offered |
 | I3a/I3b | shared runner: agent kills the bridge and binds its port; the replacement emits a tool call for a session whose turn the worker is not driving | worker's HMAC challenge fails (token never sent); the call is refused. Accepted residual until I3c: a call for another session active at the same moment (section 2) |
 | I3b | approval decided on one instance, consumed on another; every instance restarted between | survives; consumed once |
@@ -640,7 +642,8 @@ Each group must pass before the named increment ships (increments in [index.md](
 | I5 | fulfilment via Basic, API key, agent account, user of another workspace | refused |
 | I6 | voice ticket replay on the same and on another voice instance, expired ticket, wrong `aud`, PIN grant presented as ticket, ticket for another `device_id` | refused |
 | I6 | ticket request from a web session without a device tag; request body that sets `user`, `device_id` or `client_id` | no phone ticket; the fields are ignored (taken from the session or the kiosk key mapping) |
-| I6 | voice over the keyguard | the native unlock screen shows; no WebView starts |
+| I6 | voice entry over the keyguard | not reachable (the assist components stay disabled until I7); no WebView starts |
+| I7 | voice over the keyguard | the native unlock screen shows; no WebView starts |
 | I6 | voice-session handle after 30 min, after device revoke, after the user is disabled, with another key | refused |
 | I8 | agent account login, Basic, password set, key mint via users API, device enrollment, approval answer | refused |
 | I11 | write tool requested in a phone voice session (after the switch to the plugin endpoint) | no approval is created; the answer says "open the app" |
@@ -793,7 +796,7 @@ document, DB = device-bridge.md, AP = assistant-platform.md, AA = assistant-agen
 
 | Finding | Where | Mechanism |
 |---|---|---|
-| S3-H1 endpoint keys not fenced | SM §1, §3, §11 (I4, I11); AP §5.7, §10.3, §10.4, §11; ADR-0005; AA §4.2 | `issue_key` issues reserved kind `endpoint` with one allowed path prefix; `authenticate_request` refuses it elsewhere, like the device fence; new MCP clients must use an agent account's endpoint key, a human key is refused |
+| S3-H1 endpoint keys not fenced | SM §1, §3, §11 (I4, I11); AP §5.7, §10.3, §10.4, §11; ADR-0005; AA §4.2 | `issue_key` issues reserved kind `endpoint` with an allow-list of one or two exact route prefixes; `authenticate_request` refuses it elsewhere, like the device fence; new MCP clients must use an agent account's endpoint key, a human key is refused |
 | S3-H2 device requests not bound to the owner | SM §2 example 4, §11 (I2, I4); DB §5.3, §8 step 2 | a delegated request is served only when `on_behalf_of` is the device owner or a D-1 parent confirmed on that device |
 | S3-H3 I6 promises phone identity the I6 brain cannot apply | SM §1, §2, §11 (I6, I11); DB §11.1, §14; AP §10.4, §13; ADR-0010; IDX §4 | D-28: in I6 the phone is a house-level client of the existing pipeline (stated risk); handle issued in I6, used from I11 / H4; D-18 from the switch; new I6 exit |
 | S3-M1 approval binding for MCP callers | SM §6, §3; AP §5.5, §5.7; ADR-0011 | `ai_approvals.caller_key_id` (exactly one of `run_id`/`caller_key_id`); hash and consumption use it; executed on the deciding instance; client polls `assistant_approval_status` |
@@ -811,7 +814,7 @@ document, DB = device-bridge.md, AP = assistant-platform.md, AA = assistant-agen
 | S3-L4 trust-base core tools | SM §3; AP §5.2; ADR-0011 | plugin upgrade and operations descriptors `destructive`, never offered to `none`, voice or gateway profiles |
 | S3-L5 bridge events: authorship and size | SM §11 (I3c); AP §4.5, §13 red-team 12 | worker stamps conversation and session ids, caps sizes, never writes a human-role message from a bridge event |
 | S3-L6 prefix conflicts order-dependent | SM §3, §11 (I4); AP §5.2; ADR-0011 | `lyndrix` and `assistant` reserved; on a conflict both publishers refused and an alert raised |
-| S3-L7 grant to a `plugin:` actor | DB §7.2 | the grant screen states that a plugin or agent actor decides the audience itself |
+| S3-L7 grant to a `plugin:` actor | DB §7.2 | for a `plugin:` actor the grant screen states "this plugin decides who sees the value"; for an `agent:` actor "only for requests you make yourself" |
 | S3-L8 schedules check rights, not profile access | AP §8.3, §13; SM §2, §11 (I11) | each fire re-checks that the owner may still use the profile |
 | S3-L9 long-poll and version-gate details | DB §5.2, §5.7; SM §9 | concurrent long-polls capped per principal (setting); NULL `core_version` below every release |
 | S3-L10 voice `read` cap vs "approval pending" | SM §2, §11 (I6, I11); AP §5.4, §5.6, §10.4; DB §11.1; ADR-0010 | a voice write call creates no approval; the answer says "open the app" |
@@ -833,7 +836,7 @@ document, DB = device-bridge.md, AP = assistant-platform.md, AA = assistant-agen
 | A3-m10 AP header points to the wrong appendix | AP banner, §12 | links to Appendix B (review 2) and Appendix C (review 3) |
 | A3-m11 own tools named inconsistently | AP §5.2; AA §3.1, §3.4; SM §2 example 4 | global names `assistant_secret_request`, `assistant_secret_status`, `assistant_approval_status` |
 | A3-m12 kiosk binding to a tablet `client_id` | AP §10.4; ADR-0010 | kiosk identity = endpoint key mapped to one `client_id`; mapping owned by the assistant plugin |
-| A3-m13 what B carries; does I4 touch the core | IDX §4; AP §11, §13; ADR-0011 | B ships the tool surface unused until I4; I4 needs no further core release; device tools on the first core with A2 and that surface |
+| A3-m13 what B carries; does I4 touch the core | IDX §4; AP §11, §13; ADR-0011 | B ships the tool surface unused until I4; the core-owned tools are decided in I3a and their routes ship in B, so I4 needs no further core release; device tools on the first core with A2 and that surface |
 | A3-m14 "each tool calls one REST route" | ADR-0011 | sentence removed from the context |
 | A3-m15 visibility function named as if it existed | DB §5.6, §5.7; ADR-0001; IDX §4 | predicate incl. mute and recipient enumeration extracted in A1 (precedent: the toast broadcast's resolver) |
 | A3-m16 key type of the device user column | DB §5.1, §12 | `devices.username VARCHAR(50)`, matching the users table |

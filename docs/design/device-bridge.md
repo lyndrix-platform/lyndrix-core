@@ -243,13 +243,13 @@ the same predicate. There is no second implementation of "who may see this notif
 
 **A1 is a core release of its own.** It is released when its core content is merged. It does not wait for G0 or
 for the device-bridge and app parts of I1. The I1 entry gate (G0 push items) applies to the device-bridge plugin,
-the app and turning on enrollment in production. I3a needs A1 released (`expires_at` for agent keys,
+the app and turning on enrollment in production. A1 ships enrollment disabled (a core setting, default off; while off, `/enroll/*` and `/api/devices/self/*` answer 404). Switching it on in production is the I1 step after the G0 push items. I3a needs A1 released (`expires_at` for agent keys,
 `disabled_at` in `act_as`, `is_session` for fulfilment).
 
 The `device-bridge` plugin declares `min_core_version` = A1 for I1 and A2 for I2 (a `min_core_version` per
 increment).
 
-**Cluster version gate.** Enrollment, `kind=device` keys and agent-account creation are refused until every live
+**Cluster version gate.** Enrollment, `kind=device` keys, agent-account creation and `kind=endpoint` key issuance are refused until every live
 instance reports a core version >= the release that carries the feature (the cluster instance list carries each
 instance's `core_version`). "Live" means every instance whose state is not `dead`. An instance whose `core_version`
 is NULL counts as below every release. Without the gate, an instance still on the previous core ignores
@@ -262,7 +262,7 @@ an old image, ignores `user_api_keys.kind`, `expires_at` and `users.disabled_at`
 ordinary scoped keys, expired keys work again and disabled accounts can log in. The rollback procedure therefore
 (1) suspends device keys, (2) revokes the sessions and keys of every disabled account and every expired key,
 before any instance runs below A1. An instance whose `core_version` is NULL counts as below every release. The
-same holds for release B and agent accounts. During a forward rollout, instances still below A1 do not enforce
+rollback procedure also suspends endpoint keys and agent-account keys before any instance runs below B. During a forward rollout, instances still below A1 do not enforce
 `disabled_at`; a disable takes full effect once every instance runs A1.
 
 ## 6. Device credential and enrollment
@@ -553,7 +553,7 @@ pipeline, unchanged. Phone side:
   switches to the plugin endpoint.
 * **Stated risk until the switch.** A phone has the rights of a wall tablet. Mitigations: a ticket only for a web
   session tagged with an enrolled device; the device unlocked (section 11.3, keyguard); push-to-talk; no PIN
-  elevation on phones; backend reachability as D-2 decides.
+  elevation on phones; the backend and the voice server are reachable only from the private network until the owner decides otherwise (same default as D-2).
 * **Identity from the switch (I11 / H4).** The voice-session handle issued since I6 is used by the plugin's brain
   from the switch on. Then the session runs `on_behalf_of = <ticket user>`: a per-user conversation, transcripts
   owned by that user, tool risk capped at `read`. A write call creates **no approval**; the voice answer says
@@ -748,8 +748,8 @@ Also in G0: app PR CI, tag app 0.3.0 after an SSO test, ADR-0001 to 0003 confirm
 | **I1** push to phone | uses **core release A1** (section 5.7; released on its own when merged); `device-bridge` 0.1 (`min_core_version` = A1; ntfy transport, `app_push`, encrypted payloads and wakes); app `DeviceBridge` (`getCapabilities`, Keystore storage, `PushService`, enrollment, native confirmations for `setServerUrl` and enrollment, native main-frame and origin check); UI device list, per-endpoint push mute; `notification:routed` on the sensitive list; static capability `push` only | for the device-bridge plugin, the app and turning on enrollment: G0 push items (G0-1, G0-3, G0-8, G0-9) passed, G0-10 decided; ntfy owner named; push-server hardening done before the production rollout | a real encrypted notification on the reference phone, read state synced, enrollment and revoke work; device keys expire; **mixed-version test on the HA bench: enrollment refused until every instance runs A1** | server simulator, Robolectric (receiver, key store), device checklist (Doze, offline, ntfy down), mixed-version test |
 | **I2** consent and location | **core release A2**: grants, asynchronous request queue with long-poll, sealed response, audit with one chain per device and anchors, `ctx.devices`, `device_capability_flags`; per-device push preferences and quiet hours; status list, native grant settings, `ask` and `auto` | I1 | revoke/offline/denied/rate-limit matrix green on simulator and device; **an `ask` request answered after 2 min succeeds**; origin switch plus re-enroll carries no grant and requests from the new origin are refused; `none` requests for medium/high refused; no value in logs, bus table or backups | simulator (races, revoke in flight), security tests of security-model section 11, device checklist |
 | **I2b** more sensors | battery, network, Wi-Fi name, activity, steps; typed schemas in `device-bridge` | I2, G0-6 | each sensor with its permission flow | as I2 |
-| **I6** voice on phone | voice screen, ticket client, shared audio package; in the assistant plugin: ticket verification endpoint, JWKS, session handles (used by the plugin's brain only from I11 / H4); the phone is one more client of the existing voice pipeline at house level (D-28); repos: ai-assistant, wall-dashboard, app, UI, plus the external voice stack | I1, I2 (capability flag table) and I3b (not all of I3); **external gate in full** (11.1): push-to-talk message, ticket verification and JWKS fetch, per-device voice instance or multi-client server (owner D-12) | a voice turn on an enrolled, unlocked phone through the existing brain at house level; a replayed ticket is refused; a session without a device tag gets no phone ticket; voice over the keyguard shows the native unlock screen | contract test of the ticket (incl. replay across instances), device checklist |
-| **I7** assistant role | native assist components, capability-driven enabling with hysteresis and opt-out, native keyguard screen, hint and deep link; needs the flag table from A2 | G0-4 result, I2, I6 | variant A: listing appears and disappears with the capability; over the keyguard no WebView starts; variant B: not-configured state | Robolectric (component enabling, hysteresis), device checklist |
+| **I6** voice on phone | voice screen, ticket client, shared audio package; in the assistant plugin: ticket verification endpoint, JWKS, session handles (used by the plugin's brain only from I11 / H4); the phone is one more client of the existing voice pipeline at house level (D-28); repos: ai-assistant, wall-dashboard, app, UI, plus the external voice stack | I1, I2 (capability flag table) and I3b (not all of I3); **external gate in full** (11.1): push-to-talk message, ticket verification and JWKS fetch, per-device voice instance or multi-client server (owner D-12) | a voice turn on an enrolled, unlocked phone through the existing brain at house level; a replayed ticket is refused; a session without a device tag gets no phone ticket; the voice entry is not reachable over the keyguard (the assist components stay disabled until I7); the native unlock screen is I7 content and an I7 exit criterion | contract test of the ticket (incl. replay across instances), device checklist |
+| **I7** assistant role | native assist components, capability-driven enabling with hysteresis and opt-out, native keyguard screen, hint and deep link; needs the flag table from A2 | G0-4 result, I2, I6 | variant A: listing appears and disappears with the capability; over the keyguard the native unlock screen shows and no WebView starts; variant B: not-configured state | Robolectric (component enabling, hysteresis), device checklist |
 
 ## 15. Later, not designed further
 

@@ -52,7 +52,7 @@ used by humans, devices and agents):
 |---|---|
 | `users.disabled_at` + disable/enable API | a disabled account is refused at `verify()`, HTTP Basic, LDAP/OIDC and the UI storage session; `act_as` refuses a disabled agent or `on_behalf_of`; below A1 (rollback, late join) see [device-bridge.md §5.7](../device-bridge.md#57-core-releases-and-the-version-gate) |
 | `user_api_keys.expires_at` | new column, checked in `verify()`; used by device keys ([ADR-0002](0002-device-credential.md)) and agent keys |
-| cluster version gate | agent-account creation (and enrollment, device keys) refused until every live instance reports a core version ≥ the release that carries the feature |
+| cluster version gate | agent-account creation and endpoint-key issuance (and enrollment, device keys) refused until every live instance reports a core version ≥ the release that carries the feature |
 
 **Release B** (with I3a), all ctx-bound, available to the plugin that owns the account:
 
@@ -61,7 +61,7 @@ used by humans, devices and agents):
 | columns `users.kind` (`human` · `agent`), `users.owner`, `users.owning_plugin` | the account kind, its human owner (username) and its owning plugin; from B human usernames may not contain `:` or start with `agent-` (existing accounts checked at the migration) |
 | `ctx.service_accounts.ensure(name, roles, owner)` | create or update an account of kind `agent`, owned by the calling plugin and by the human `owner`; idempotent; DDL-safe under concurrent boot |
 | `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | in-process act-as handle, single use per HTTP request, accepted only from the in-process client, TTL ≤ the call timeout ([security-model.md §2](../security-model.md#2-principal-model)); no token row |
-| `ctx.service_accounts.issue_key(account, scopes, ttl)` | expiring **endpoint key**: reserved kind `endpoint` with one allowed path prefix (MCP endpoint, `…/v1/chat/completions`, `…/voice/sessions`); `authenticate_request` refuses it on any other path, in the same code path as the device fence; empty scopes refused |
+| `ctx.service_accounts.issue_key(account, scopes, ttl)` | expiring **endpoint key**: reserved kind `endpoint` with an allow-list of one or two exact route prefixes of the issuing plugin, never a plugin-wide prefix (the MCP endpoint; `…/v1/chat/completions`; for the voice server `…/voice/sessions` and `…/v1/chat/completions`; for a kiosk `…/voice/tickets`); `authenticate_request` refuses it on any other path, in the same code path as the device fence; empty scopes refused |
 | `ctx.service_accounts.revoke_keys(account)` | revoke the account's keys |
 | `ctx.service_accounts.disable(account)` / `enable` | sets/clears `users.disabled_at` (full effect once every instance runs A1) |
 | `ctx.service_accounts.delete(account)` | delete keys and account; the plugin destroys the agent's Vault subtree first |

@@ -215,7 +215,7 @@ humans).
 | `users.disabled_at`, disable/enable API; `user_api_keys.expires_at` checked in `verify()` | A1 (a core release of its own; must be released before I3a) | account state for humans and agents; expiring keys |
 | `ctx.service_accounts.ensure(name, roles, owner)` | B | create/update profile accounts on profile create/edit |
 | `ctx.service_accounts.act_as(agent, on_behalf_of, scopes)` | B | per HTTP request of a tool call, in the control plane: an in-process act-as handle, single use per request, accepted only from the in-process client (no token row) |
-| `ctx.service_accounts.issue_key(account, scopes, ttl)` | B | expiring **endpoint key** (reserved kind `endpoint`, one allowed path prefix, refused on every other path) for an out-of-process client mapped to one profile (e.g. an OpenAI-compatible client, the voice server, a new MCP client) |
+| `ctx.service_accounts.issue_key(account, scopes, ttl)` | B | expiring **endpoint key** (reserved kind `endpoint`, an allow-list of one or two exact route prefixes of the issuing plugin, never a plugin-wide prefix, refused on every other path) for an out-of-process client mapped to one profile (e.g. an OpenAI-compatible client, the voice server, a new MCP client) |
 | `ctx.service_accounts.revoke_keys`, `disable`, `enable`, `delete` | B | lifecycle |
 | `ctx.secrets.read/write/list/delete` (CAS, destroying delete, confined to `plugins/<own id>/**`) | B | the agent and workspace subtrees |
 | `ApiIdentity.on_behalf_of`, `.via_agent`, `.subject`, `.is_session`, `.issued_at` | A1 (`is_session`, `issued_at`), B (the rest) | route checks (fulfilment requires `is_session`) |

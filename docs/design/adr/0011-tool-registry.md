@@ -47,10 +47,12 @@ Option 3.
   version, status, tool_prefix, tools_url}`; the core stores no descriptor and knows no plugin. **The core
   publishes its own descriptor list** through the same index (entry `core`, prefix `lyndrix`): readiness,
   health, cluster, plugin list, AI plugin index and guide, plugin operations, plugin upgrade,
-  `device_request`, `device_request_status`. The surface ships in release B and stays unused until I4; I4 needs
-  no further core release. The two device tools are published by the first core release that contains A2 and
-  this surface. The plugin upgrade and plugin operations descriptors are `destructive` and never offered to
-  `none`, voice or gateway profiles.
+  `device_request`, `device_request_status`. The surface ships in release B and stays unused until I4. The
+  per-tool decision for the four core-owned tools (plugin list, plugin operations, plugin guide, plugin upgrade) is
+  made in I3a, and B ships every core route they need (a route serving a plugin's guide, the upgrade preview in the
+  owning route); the three plugin-owned tools are decided in I4, so I4 needs no further core release. The two device tools are published by the first core release that contains A2 and
+  this surface. The plugin upgrade descriptor, and any write route of plugin operations, is `destructive`; the read-only
+  operations-status tool keeps risk `read`; none of them is offered to `none`, voice or gateway profiles.
 * **Global tool name** = `<tool_prefix>_<name>`. Prefixes are reserved (`lyndrix` for the core, `assistant` for
   the AI-Assistant plugin, which publishes `assistant_secret_request`, `assistant_secret_status` and
   `assistant_approval_status`) and unique: on a conflict the broker refuses both publishers and alerts.
@@ -66,7 +68,8 @@ Option 3.
   echoing `dry_run: true`; an agent-facing route where the normal response is too large). The broker has no
   local dry-run mode. Seven of today's 20 tools are not one route (`lyndrix_plugins`, `iac_jobs`,
   `iac_job_logs`, `monitoring_status`, `lyndrix_plugin_operations`, `lyndrix_plugin_guide`,
-  `lyndrix_plugin_upgrade`); each is decided per tool in I4. Until I4 (I3a, I3b) the broker runs today's
+  `lyndrix_plugin_upgrade`); the four core-owned ones are decided in I3a, before release B,
+  the three plugin-owned ones per tool in I4. Until I4 (I3a, I3b) the broker runs today's
   catalog `Tool` classes as code, with permissions from a mapping table reviewed in I3a; a tool without a
   mapping is not offered, and write tools are forced to `dry_run: true` until `ai_approvals` exists (I3b).
 * Risk floor by method (`GET` = read, `POST`/`PUT`/`PATCH` ≥ write, `DELETE` ≥ destructive); plugin and

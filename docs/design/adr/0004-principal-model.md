@@ -110,7 +110,7 @@ Option 4, exactly as normative in [security-model.md §2](../security-model.md#2
 
 ## Security notes
 
-* Act-as handles exist only in the core process's memory for one tool call; they are never written to the
+* Act-as handles exist only in the core process's memory for one HTTP request; they are never written to the
   runner, a container, logs, transcripts or the bus.
 * Disabling an account (`users.disabled_at`, release A1) or removing a right takes effect on the next call,
   because `act_as` and `allows` check the account state and rights at request time.

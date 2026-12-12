@@ -122,4 +122,4 @@ Option 3.
   (voice client side) · [assistant-agents.md](../assistant-agents.md) (cut-over)
 * [ADR-0009](0009-hermes-integration.md) · [security-model.md](../security-model.md) (sections 5, 9)
 * Architecture review A-M8, A-m9, A-m11; security review H5, H11. Review 2: S2-M14, S2-L3, R2-W6;
-  A2-M7. Review 3: S3-H3, S3-M9, S3-L7, A3-M3.
+  A2-M7. Review 3: S3-H3, S3-M6, S3-L10, A3-M6, A3-m12.
