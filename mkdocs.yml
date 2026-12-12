@@ -33,6 +33,7 @@ nav:
   - Design Notes:
       - Device Bridge (push, sensors, voice): design/device-bridge.md
       - Assistant Platform (chat, workspaces, tools): design/assistant-platform.md
+      - Assistant Platform, part 3 (secrets, agent identity, Hermes): design/assistant-agents.md
   - Core Components:
       - Overview: core-components/index.md
       - Event Bus: core-components/event-bus.md

@@ -299,3 +299,7 @@ simulated gateways and a replay harness for shadow mode, plus the plugin test be
 | Where the tool index lives | core (index only) + plugin descriptors; if API bumps are unwanted, a route convention without a core change |
 | Migration order | channels with the lowest risk first (chat gateway), voice last |
 | Naming | keep the plugin id; `Assistant` in the UI |
+
+## 14. Part 3
+
+Dynamic secret delivery (popup and key-value fields), agent identity per profile, and the evaluation of moving the external agent into the plugin continue in [Assistant Platform, part 3](assistant-agents.md).
