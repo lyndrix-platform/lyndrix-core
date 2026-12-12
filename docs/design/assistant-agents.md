@@ -1,279 +1,410 @@
-# Assistant Platform, part 3: dynamic secrets, agent identity, Hermes inside the plugin
+# Assistant Platform, part 3: secret delivery, agent identity, the external agent, cut-over
 
-> **Status: design proposal (part 3 of the device bridge / assistant platform design), nothing of this is
-> implemented.** Written 2026-12-12 against core 1.13.2 (API 1.15), AI-Assistant plugin 0.5.1, upstream
-> `hermes-agent` v1.0.2 (stable, 2026-12-11). Parts: [Device Bridge](device-bridge.md) (part 1),
-> [Assistant Platform](assistant-platform.md) (part 2). Items marked **(to verify)** were not checked on a running
-> system.
+> **Status: design proposal rev 2 – reviewed, not implemented.** Written 2026-12-12 against lyndrix-core
+> `origin/main` `f2d9d01` (API 1.15) and the AI-Assistant plugin `origin/main` `574a52e` (0.5.1). Parts:
+> [device-bridge.md](device-bridge.md) (part 1), [assistant-platform.md](assistant-platform.md) (part 2), this
+> document (part 3). Cross-cutting rules: [security-model.md](security-model.md). Phase plan, verification and
+> operations: [index.md](index.md). Decisions: [ADR-0004](adr/0004-principal-model.md),
+> [ADR-0005](adr/0005-agent-identity.md), [ADR-0009](adr/0009-hermes-integration.md).
 
-## 1. Decisions that frame this part
+## 1. Scope and principles
 
-1. **Base = the existing AI-Assistant plugin.** Everything below extends it; nothing parallel is invented.
-2. **Everything through the backend API and the React frontend**, as in Lyndrix generally. Every capability is an
-   API that a human UI, another plugin and an agent can call, with the same rights model.
-3. **Secrets are delivered dynamically and safely**: an agent can ask, a human answers in the UI, the value goes
-   straight into Vault and never through chat, context, logs or memory (section 2).
-4. **Every assistant profile is its own identity** in Lyndrix with its own rights and its own credential path in
-   Vault (section 3).
-5. **The external agent (Hermes) moves into the plugin and its container is retired** (section 4). Until the
-   cut-over the container stays live and untouched.
+This part covers how secrets get **into** the store (flows A and B; flow C later), the identity of every
+assistant profile, the integration decision for the external agent (the upstream open-source project Hermes,
+called "the external agent" below), and migration and cut-over. How the broker **uses** a stored secret
+(references, `allowed_uses`, substitution, egress proxy) is part 2 ([assistant-platform.md](assistant-platform.md),
+secrets broker; [ADR-0006](adr/0006-secret-references-and-broker.md)).
 
-## 2. Dynamic, safe secret delivery
+Principles:
 
-Builds on the secret references of part 2 (section 7): the model only ever holds `vault:<scope>/<name>`.
+1. **Base = the existing AI-Assistant plugin.** Everything extends it; nothing parallel is invented.
+2. **Everything through the backend API and the React UI.** Every capability is an API route; the web UI, the
+   app and other plugins use it with the same rights model.
+3. **The API is usable by agents** – through the tool broker with a delegated token
+   ([security-model.md §2](security-model.md#2-principal-model)), never with a standing key in the agent's
+   process.
+4. **The external agent stays live and untouched until cut-over**: its container, configuration and deployment
+   repository are not read or changed by this program; the H0 inventory needs an explicit order from the owner
+   on how to read (section 5.4).
 
-### 2.1 Flow A: an agent asks, a human answers
+## 2. Requirement traceability (assignment part 3)
+
+| Requirement | Section | Increment |
+|---|---|---|
+| Base = existing AI-Assistant plugin, nothing parallel | 1, 5 | I3 onward |
+| Everything via backend API + React; API usable by agents | 1, 3.4, 4.3 | I3, I4 |
+| Agent asks for a secret → popup for the authorized user → value straight into Vault, never into chat/context | 3.1 | I5 |
+| Alternatively a key-value field in the plugin/profile configuration | 3.2 | I5 |
+| Agent-to-agent handover only as reference / short-lived grant with audit; plaintext only in the tool call | 3.3 (later), part 2 broker | later |
+| Profile per user = agent identity; own rights; own Vault path; new sub-profile = new account | 4 | I3 (default profile), I8 |
+| Integrate the external agent natively, not via API; container fully replaced | 5 | H0 → D-7 → I9–I11, H1–H6 |
+| Evaluate embed vs rebuild: license, upstream maintenance, resources, data migration | 5.1–5.3, 6.1 | H0 |
+| Cut-over with parallel run and rollback | 6.2–6.4 | H1–H6 |
+| Container stays live and untouched until cut-over | 1, 5.4, 6.3 | all |
+
+## 3. Secret delivery
+
+### 3.1 Flow A: an agent asks, a human answers in a popup
 
 ```
-agent ──secret_request{name, purpose, fields, scope}──► plugin (secret_requests: pending)
-plugin ──notify (bell, push via device bridge, SSE)──► authorized user(s)
-user opens popup (web or app): "Agent X asks for key Y for purpose Z"
-user types the value(s) ──HTTPS, user session──► POST /secret-requests/{id}/fulfill
-plugin writes Vault: agents/<agent-id>/<name>  ──►  agent gets {ref, state: fulfilled, expires}
+agent ── tool call secret_request{name, fields, purpose, proposed_uses} ──► control plane (broker)
+control plane ── INSERT ai_secret_requests (pending) ──► shared DB
+control plane ── ctx.notify(endpoint "secret_request") ──► bell / SSE; push if a push adapter is bound
+human (web or app, own web session) ── GET /secret-requests/{id} ──► popup rendered from the record
+human ── POST /secret-requests/{id}/fulfil (values, allowed_uses, disclose_to_agent, scope) ──► plugin
+plugin ── ctx.secrets.write(agents/<agent-id>/<name>, CAS) ──► Vault
+plugin ── conditional UPDATE state pending → fulfilled ──► shared DB, audit row
+agent ◄── tool result {state: "fulfilled", ref: "vault:<name>"} (on its next secret_status call or run event)
 ```
 
-* **Who is asked**: the owner of the profile or workspace, or users holding the permission
-  `agent_vault:grant`; the request shows who can fulfil it. Unfulfilled requests expire (default 24 h) and
-  cannot be re-read by the agent.
-* **The popup is rendered by the shell from the server's request record**, not from agent text: name, agent,
-  workspace and requested fields come from the record; the agent's *purpose* is shown as a quoted claim ("the
-  agent says: …"), length-limited, no markup. Fields: a single value or a key-value set (e.g. user + token),
-  with masking and optional file upload for certificates.
-* **Scope chosen by the human**: this task only, this workspace, or permanently for this profile; optional
-  expiry and rotation reminder. Default is the narrowest.
-* **No path through the context**: the fulfil request goes from the browser/app to the plugin API with the
-  human's session. It is not sent through the chat endpoint, not written to the transcript, the agent proxy never
-  sees the body, request bodies of this route are excluded from access logs and error reports. The server
-  answers the agent with the reference only. A message that contains a resolved value is rejected and scrubbed
-  (part 2, section 7).
-* **Rights**: only a human with the permission can fulfil; a service account cannot fulfil requests (no
-  self-approval, no agent-to-agent shortcut here).
-* **Audit**: request, notification, fulfilment (who, when, device, scope), every later resolution (section 2.4).
-  No values.
+Step by step:
 
-### 2.2 Flow B: a key-value field in the configuration
+1. The agent calls the tool `secret_request` (generated from the tool registry, risk `write`). The control plane
+   validates it, enforces the quotas and creates the request record. The agent receives `{request_id, state:
+   "pending"}`.
+2. The plugin notifies the people who may fulfil (owner of the profile, members of the workspace holding the
+   grant right) through `ctx.notify` on its declared endpoint `secret_request`. Push is an optional channel when
+   a push adapter is bound to that endpoint; the plugin never needs another plugin.
+3. A human opens the popup in the web UI or the app. The popup is rendered **from the server record**, never
+   from agent text.
+4. The human types the value(s), confirms or narrows `allowed_uses`, decides `disclose_to_agent` and the scope,
+   and submits. The request goes from the browser to the plugin route with the human's web session; it never
+   passes through the chat endpoint, the runner, the transcript or the model.
+5. The plugin writes the value straight into Vault under the agent's subtree via `ctx.secrets` (check-and-set),
+   then marks the request fulfilled with one conditional update. A race with cancel/expiry loses cleanly: the
+   write is destroyed if the update affects no row.
+6. The agent learns only `fulfilled` and the reference. The value never enters the chat, the agent's context,
+   logs, error responses, the bus or memory.
 
-A new settings field kind `secret_map` (write-only key-value editor) in the plugin and in the profile
-configuration: add, replace, delete entries, see "set / last changed / by whom", never read a value back.
-Values are written to the profile's Vault path. This is the planned way to hand over long-lived keys without an
-agent asking. The field kind belongs to the settings framework of the core (small API addition) so other plugins
-can use it.
+Hardening rules (normative):
 
-### 2.3 Flow C: agent-to-agent handover
-
-An agent never passes a value to another agent. It passes a **grant**:
-
-`secret_grants { ref, from_agent, to_agent, purpose, expires_at, uses_left, scope, state }`
-
-* Created with `secret_delegate{ref, to_agent, purpose, ttl, uses}`; allowed only for refs flagged
-  `delegable` by the human who provided them, and bounded by the policy of the receiving profile.
-* The grant is short-lived (minutes to hours) and counted (default one use). The recipient receives an alias
-  reference that resolves **only inside its own tool call**, in its own execution context; it cannot forward it
-  (a grant is not delegable further unless the policy says so).
-* Both sides are audited (`from`, `to`, purpose, expiry, each resolution). The owner can revoke at once.
-* High-risk refs (class set at creation) need a human approval for the grant, same popup mechanism.
-
-### 2.4 Runtime resolution
-
-The secret broker (part 2, section 7) resolves a reference only during a tool call: the value exists in the
-broker's memory for the duration of the call, is injected into the argument, environment or request header, and
-is dropped afterwards; output is scrubbed against every value resolved in that call. A resolution is allowed
-only if (1) the ref belongs to this agent's path or a valid grant exists, (2) the tool's policy allows secret
-use, (3) the user on whose behalf the agent acts still has the right, and (4) the profile and workspace scopes
-match. All four are audited.
-
-### 2.5 Storage and policy
-
-* Vault layout (KV v2, versioned): `lyndrix/agents/<agent-id>/<name>` plus metadata (purpose, provided_by,
-  scope, delegable, risk, created, expires, rotation). Deleting an agent wipes its path.
-* The core is the only Vault client, so **enforcement is in the core's scoped resolver** (`core.api.secrets`,
-  part 2): a plugin gets only the paths its policy grants. Vault-side per-agent policies are optional
-  defence in depth.
-* Metadata and audit are queryable in the UI ("which keys does this agent have, when were they used, by which
-  tool"); values never are.
-
-### 2.6 API (usable by humans, plugins and agents)
-
-| Endpoint (under the plugin API) | Purpose |
+| Rule | Detail |
 |---|---|
-| `POST /secret-requests` | agent/plugin asks `{name, purpose, fields, scope, delegable}` |
-| `GET /secret-requests?state=pending` | pending requests the caller may fulfil |
-| `POST /secret-requests/{id}/fulfill` / `/decline` | human answers (session auth, body never logged) |
-| `GET /secrets` | metadata of references (no values) for an agent/workspace |
-| `PUT /secrets/{name}` / `DELETE` | write-only set/rotate/delete from the configuration UI |
-| `POST /secret-grants` / `DELETE /secret-grants/{id}` | delegate / revoke |
-| MCP tools `secret_request`, `secret_status`, `secret_delegate` | the same for agents (generated from the tool registry) |
+| Name and field keys | `^[a-z0-9_.-]{1,48}$`; agent-chosen labels are not shown, only keys |
+| Purpose | shown as a quoted claim ("the agent says: …"), plain text, ≤ 280 characters, no markup or links |
+| Fixed warning | "Never enter your own Lyndrix, e-mail or bank password." – part of the popup, not configurable |
+| Own-password refusal | the server refuses any submitted value that verifies against the fulfilling user's own password hash (Argon2 verify in `asyncio.to_thread`, rate-limited per [security-model.md §9](security-model.md#9-quotas-and-abuse-limits)); users without a local password hash (OIDC/LDAP only) skip this check, which is stated in the popup |
+| Who may fulfil | a `web-session` identity (`is_session`, [security-model.md §2](security-model.md#2-principal-model)) of a human account (not kind `agent`, not `bot`) that owns the profile or holds `plugin:<ai>:agent_vault:grant` **for that workspace**; HTTP Basic, named or scoped API keys and delegated tokens are rejected |
+| Body handling | the fulfil and key-value routes read the raw body manually and validate it themselves (the pattern of the PIN plugin); they never use a pydantic body model, because the core registers no `RequestValidationError` handler and FastAPI's default 422 response echoes the input; errors name the field, never its value |
+| Logging | access logs carry the route and request id only; the plugin never logs bodies of these routes |
+| Quotas | ≤ 3 pending per agent, 10 per agent per day, a duplicate pending name collapses into the existing request |
+| Expiry | pending requests expire after 24 h (setting); expired requests cannot be fulfilled |
+| What the popup shows | agent and profile, workspace, the run (link), requested keys, the quoted purpose, the proposed `allowed_uses` and `disclose_to_agent`, who else can fulfil, expiry |
+| HTTP Basic | excluded from fulfilment regardless of D-10 (Basic disabled before I5 by default) |
 
-## 3. Agent identity: one profile = one Lyndrix identity
+`allowed_uses` and `disclose_to_agent` are set by the human: the agent may propose them, the popup shows the
+proposal and the default is the narrowest (header use for exactly one host, `disclose_to_agent: false`).
+Setting `disclose_to_agent: true` shows the text "the agent will be able to read this value"
+([ADR-0006](adr/0006-secret-references-and-broker.md)).
 
-Scope: this applies to **the household assistant profiles that today live in the external agent**
-(house/guest voice, verified-speaker personal profiles, engineering, document management, per-person profiles).
-The plugin's own Claude Code sessions keep acting as the human user until a later phase.
+Request record `ai_secret_requests`:
 
-* **A profile is a service account**: a Lyndrix user of kind `agent`, no password, no interactive login, owned
-  by a human, disabled with one flag. Creating a profile means: create the account, create its Vault path
-  `lyndrix/agents/<agent-id>/`, assign roles, optionally bind gateways and a model credential. A new sub-profile
-  for a new family member is exactly that and nothing else.
-* **Rights** come from roles (`agent:<profile>` roles built from the tool groups of part 2): the account may call
-  only what its roles allow; what it does *on behalf of a person* additionally needs that person's rights and
-  grants (device consent from part 1, secrets, workspaces).
-* **Credentials**: the agent's Lyndrix key is scoped and short-lived, minted per run from a Vault-held root
-  secret; the model credential (API key per profile, so cost and revocation are per profile) lives in the
-  profile's Vault path; nothing sits in plain files or in an environment shared by profiles.
-* **Audit**: every record carries `actor = agent:<profile>`, `on_behalf_of = user:<name>` (or `none` for
-  scheduled work), `workspace`, `channel`, `tool`, `outcome`. "Who did what" is answerable per agent and per
-  person.
-* **Lifecycle**: create, disable (immediate: keys die, schedules pause), rotate, delete (path wiped, audit
-  kept).
-* **Mapping of today's profile kinds** (names generic on purpose): house/guest voice (few tools, short turns, no
-  infrastructure access), verified-speaker profile (infrastructure tools behind PIN elevation), full engineering
-  profile (approvals per policy), document-management profile (one connector), personal per-person profiles
-  (own memory, own keys).
-
-## 4. Hermes inside the plugin: evaluation
-
-Facts below were taken from the upstream repository and docs (commit of 2026-12-11) and from the infrastructure
-notes of the operator; **(to verify)** where marked.
-
-### 4.1 Upstream facts that decide the question
-
-| Topic | Fact |
+| Column | Type / meaning |
 |---|---|
-| License | **MIT** (one addendum: forks must not reuse the upstream Google OAuth client ID). No CLA, no trademark file found. Compatible with a public repository. |
-| Packaging | An **application, not a library**: upstream states it publishes no supported wheel/sdist for `requirements.txt` installs and that internal import paths are not API. The only declared stable extension surface is its plugin API (tools, skills, memory providers, platform adapters, secret sources). A stale PyPI package exists and is not the supported path. |
-| Runtime | Python `>=3.11,<3.15`; the core dependencies are pinned for 3.14. Exact pins collide with the core's own vendored dependencies. Agent loop is synchronous. |
-| State | Per-profile home directory: `config.yaml`, `.env`, `SOUL.md`, session DB (SQLite), `memories/` (two small files), `skills/` (files), `cron/jobs.json`. Persistence has a repository-protocol seam but only a SQLite implementation. Single writer per home; SQLite on network file systems is warned against. |
-| Extension points | Tools via plugin `ctx.register_tool()` or MCP servers; memory via a `MemoryProvider` interface; gateways via `BasePlatformAdapter` plugins; secrets via `secret_sources` plugins; API server with OpenAI-compatible chat, `/v1/runs` with SSE, approval/steer/stop endpoints. |
-| Gateways | Discord, Telegram, Slack, WhatsApp (through a local Node bridge), Signal, Matrix, e-mail and more as bundled plugins; Home Assistant as a catalog plugin. |
-| Memory service | Long-term memory integration uses **Honcho** (separate project, **AGPL-3.0**: API + deriver + PostgreSQL/pgvector + an embeddings provider). Run unmodified as its own service; no linking. |
-| Cadence | Very high (daily canaries, frequent release candidates; stable 1.0 on 2026-12-08, 1.0.2 on 2026-12-11). The running container and the definition in the infrastructure repository are on different versions today (drift), and the definition pins an old major. |
-| Resources | Docs: minimum about 1 GB and 1 core, 2–4 GB recommended, more with browser tools. No per-profile figures; measure before sizing. |
+| `id` | UUID |
+| `agent_id`, `workspace_id`, `run_id` | who asks, in which workspace and run |
+| `on_behalf_of` | `user:<name>` or `none` (from the run's delegated identity) |
+| `name` | target secret name (pattern above) |
+| `fields` | JSON list of keys (single value or key-value set; optional file field for certificates) |
+| `purpose` | quoted claim, ≤ 280 chars |
+| `proposed_uses`, `proposed_disclose` | agent proposal, display only |
+| `scope_proposed` | `run` / `workspace` / `profile` (default `run`, the narrowest) |
+| `state` | `pending` → `fulfilled` / `declined` / `expired` / `cancelled` |
+| `dedupe_key` | `(agent_id, name)` while pending, unique |
+| `created_at`, `expires_at` | 24 h default |
+| `decided_by`, `decided_at`, `decided_via` | human account, time, `web` / `app` |
+| `result_ref` | reference after fulfilment; never the value |
+| `allowed_uses`, `disclose_to_agent`, `scope` | the human's final choice, copied to the secret metadata |
 
-### 4.2 Options
+Audit: every transition writes the envelope of [security-model.md §7](security-model.md#7-audit) to
+`ai_secret_audit` (no values).
 
-| | **A. Embed as a library in the plugin process** | **B. Plugin-managed worker (own process/pod), configured and fed by the plugin** | **C. Rebuild the needed core functions in the plugin** |
-|---|---|---|---|
-| Upstream maintenance | worst: depends on non-API internals, weekly churn, our own patch stack for a database backend | low: pin one stable tag, upgrade deliberately; extend only through the documented plugin API | none, but every feature is ours |
-| Dependency/runtime fit | conflicts with core pins and Python 3.11; sync loop must be threaded; process-global registry | none: separate image and environment | fits the existing stack, async possible |
-| Security isolation | weakest: agents with shell/SSH access would live in the process that holds the core's DB and Vault credentials | good: per-profile credentials injected from Vault, one worker per security domain | good, we design it |
-| Data in Lyndrix DB/Vault | would need a MariaDB persistence backend (about 22 protocols) | memory provider, secret source and tool plugins integrate; session/skill/memory files stay on a volume (exportable) | native |
-| Cluster behaviour | single-writer: needs pinning anyway | single replica per profile on a block volume; fits the `pinned:runner` pattern already used | we design leases/queues |
-| Feature coverage | everything, if it works | everything | large, open-ended (self-improving skills, compaction, 20+ adapters, cron, delegation) |
-| Effort | highest | medium | high |
+### 3.2 Flow B: key-value editor in the plugin's profile settings
 
-### 4.3 Recommendation
+A write-only key-value editor in the **plugin's own React UI** (profile settings page), not a core settings
+kind (`secret_map` is deferred). It lists the profile's secrets with metadata (name, set/last changed, by whom,
+`allowed_uses`, `disclose_to_agent`, last use) and lets authorized humans add, replace and delete entries. A value
+is never shown or returned. Rules are the same as in flow A: web session of a human with the right, manual body
+parsing, own-password refusal, name pattern, destroying delete.
 
-**Option B now, with Lyndrix as the control plane**, and **option C only as a scoped, later extraction** of the
-parts Lyndrix wants to own natively (memory store, skills store, Discord/Home Assistant adapters through the core
-messaging layer, the tool broker). Option A is rejected for the reasons in the table; it becomes interesting only
-if upstream publishes a supported library with stable APIs and relaxed pins.
+### 3.3 Flow C: agent-to-agent handover (later, not designed further)
 
-What "native" means with B (this is the answer to "not just through an API"):
+Not in v1. Recorded constraints for when it is designed (security review M7):
 
-* **The container is gone**: the plugin generates and runs the workers (one per security domain, e.g. house/guest
-  voice, each personal profile that needs isolation, engineering) as managed pods; the hand-maintained container
-  and its ad-hoc port forwarders are decommissioned.
-* **Lyndrix owns configuration, identity, secrets and data**: `config.yaml`, `SOUL.md` and environment are
-  rendered from the plugin database and Vault per profile; credentials per profile come through a `secret_sources`
-  adapter at worker start and through the broker at tool-call time; the worker has no standing broad credentials.
-* **Lyndrix owns the tools**: a small Hermes plugin exposes the Lyndrix tool registry (part 2, section 5) to the
-  worker, so approvals, PIN elevation, risk classes, secret references and audit are the *same* for the plugin's
-  own agent and for the workers.
-* **Lyndrix owns the UI**: sessions, approvals, memory, skills and cron jobs are shown and edited in the plugin's
-  React UI through the worker's documented API and exported files; approvals can be answered from the app.
-* **Gateways**: Discord and Home Assistant move to core messaging adapters in the plugin (one bot connection,
-  one owner), the voice path points at the OpenAI-compatible endpoint, which the plugin proxies in front of the
-  worker (per-profile keys never leave the plugin).
-* **Memory**: the Honcho stack stays a separate unmodified service (its license is AGPL) and keeps its data;
-  its configuration drift between definition and running system is fixed *before* the migration.
+* alias references are unguessable (≥ 128 bit) and bound to `to_agent` and to the delegated token's agent;
+* revoking or rotating the source reference cascades to all grants;
+* `uses` are counted atomically (`WHERE uses_left > 0`);
+* grants of grants are forbidden;
+* `delegable` and risk are set only by the human provider, never by an agent;
+* grants never permit env/file injection.
 
-Where this deviates from the wish for a fully in-process integration: the agent loop remains upstream code in a
-separate worker. The reasons are isolation (the worker runs shell tools; the core process holds the platform's
-database and Vault), upstream packaging, and maintenance cost. The owner decides whether that is acceptable; if
-not, option C is the only path to "no upstream process at all", at a much larger cost.
+### 3.4 API
 
-### 4.4 Sizing and operations
+Routes under `/api/plugins/lyndrix.plugin.ai_assistant/`; tools are generated from the tool registry.
 
-* One StatefulSet replica per profile group, block-volume (not network file system) for the home directory,
-  resource requests/limits from measurement (start from the upstream 1–2 GB guidance per worker; **(to verify)**
-  on the live system), no host access, namespace-scoped RBAC for the plugin's service account, egress allow-list
-  per profile.
-* Upgrade policy: pin a stable tag, run a canary profile on the new tag, replay a fixed conversation set, then
-  promote; never `latest`. Track upstream's plugin API manifest for breaking changes.
-* The plugin must not block the core event loop: provisioning and API calls run in threads or through the
-  cluster API client; status via the plugin runtime status API.
-
-## 5. Data migration
-
-| Data | Where it lives today | Target | Method |
-|---|---|---|---|
-| Memory files (two per profile) | profile home | plugin memory store (editable) and the worker's home | copy, review, import per user |
-| Long-term memory | Honcho (pgvector) | unchanged service, referenced by the worker; later optional import into the plugin store | no move needed with B |
-| Skills | `skills/` per profile | `ai_skills` (versioned packs) and the worker's skills directory | convert/copy; one source of truth in the plugin |
-| Profiles | `config.yaml`, `.env`, `SOUL.md`, memory settings | `ai_profiles` + agent identities + Vault paths | render from the plugin; secrets moved into Vault, plain files removed after the cut-over |
-| Sessions | session DB | worker home (kept) plus export for history browsing | export, import as read-only history |
-| Cron jobs | `cron/jobs.json` | `ai_schedules` (plugin, under a lease) or the worker's cron | recreate; **one owner at a time** |
-| Gateways | bot tokens, platform configs | core messaging adapters / worker plugins | move per channel at cut-over |
-| Credentials | `.env` files | Vault per agent path | provide through flow B/A; rotate where the old file leaked |
-
-Inventory comes from the **live profile directories** (the infrastructure definition does not describe them
-completely), read-only.
-
-## 6. Cut-over plan with parallel run and rollback
-
-Rules for the parallel run: **only one live consumer per bot token** (a gateway cannot be connected twice), **only
-one owner per cron job**, **never two processes on one home directory**, memory writes diverge (freeze or
-dual-write window), voice clients switch by URL.
-
-| Step | Content | Exit criterion |
+| Endpoint / tool | Caller | Purpose |
 |---|---|---|
-| H0 Prepare | read-only inventory; snapshot of the data volume; fix configuration drift in the definition (pin vs running version, memory service settings); decide the worker version | snapshot restored once in a scratch environment |
-| H1 Worker foundation | plugin provisions a worker for a **shadow profile** with copied data; identity + Vault path; tool bridge; no gateways | shadow answers a fixed test set equivalent to the live profile |
-| H2 Secrets and identity | flows A/B/C, per-profile credentials, audit views; move credentials of the shadow into Vault | no plain secret file for the shadow |
-| H3 Read-only channels | voice endpoint (OpenAI-compatible) on the shadow for one test client; compare answers in shadow mode | agreed quality and latency |
-| H4 Channel switch (per channel) | move one gateway at a time (the chat gateway first, voice last): disconnect on the old side, connect on the plugin, move crons of that channel | each switch is reversible within minutes: reconnect the old side, switch the URL back |
-| H5 Soak | two weeks with both available; old side read-only except as rollback | no open regressions |
-| H6 Decommission | stop and remove the old container and its forwarders, remove broad host access, archive the snapshot, delete plain credential files | old definition removed from the infrastructure repository |
+| tool `secret_request` | agent (via broker) | create a request; returns `request_id` |
+| tool `secret_status` | agent (via broker) | `{state, ref}` for its own requests |
+| `GET /secret-requests?state=pending` | human | requests the caller may fulfil |
+| `GET /secret-requests/{id}` | human | popup data from the record |
+| `POST /secret-requests/{id}/fulfil` | human web session | values + final `allowed_uses`, `disclose_to_agent`, scope |
+| `POST /secret-requests/{id}/decline` | human web session | decline with optional note |
+| `DELETE /secret-requests/{id}` | profile owner | cancel |
+| `GET /profiles/{id}/secrets` | profile owner, workspace grant holders | metadata only |
+| `PUT /profiles/{id}/secrets/{name}` | human web session | set or replace (flow B) |
+| `PATCH /profiles/{id}/secrets/{name}` | human web session | change `allowed_uses` / `disclose_to_agent` |
+| `DELETE /profiles/{id}/secrets/{name}` | human web session | destroying delete |
 
-Rollback at any step before H6: switch the URL/gateway back, re-enable the old crons; data of the old side is
-untouched until H6.
+Notification: the plugin declares a notification endpoint `secret_request` (severity `warning`) and uses
+`ctx.notify` (exists in `context.py`); push is an optional binding of that endpoint.
 
-## 7. Phase plan (extends part 2)
+## 4. Agent identity
 
-| Phase | Content | Depends on |
-|---|---|---|
-| **S1** Secrets popup + key-value config | flows A and B, secret requests, `secret_map` field kind, audit, write-only UI; works for the plugin's own agent first | A0, device bridge push for notifications |
-| **S2** Agent identities | service accounts for agents, Vault paths, scoped short-lived keys, audit fields | S1, core API bump (agent kind) |
-| **S3** Grants and broker | flow C, runtime resolution with scrubbing | A1 tool registry, A4 secrets surface |
-| **H0–H1** | inventory/prepare and worker foundation (shadow profile) | S2 |
-| **H2–H3** | identity/secrets for workers, voice endpoint shadow | S3, device bridge P3 |
-| **H4–H6** | channel switches, soak, decommission | all above, owner sign-off per step |
+Decided in [ADR-0005](adr/0005-agent-identity.md); mechanics in
+[security-model.md §2](security-model.md#2-principal-model).
 
-Each phase: own branch/PR per repo, green CI and CodeQL, independent review, release per Lyndrix rules, one
-merge = one deploy and a check; core changes to production only after sign-off.
+### 4.1 One service account per profile
 
-## 8. Risks
+* Every assistant profile is one core service account of kind `agent`, named `agent:<profile-id>`. A new
+  sub-profile is a new account; nothing else is needed to give it an identity.
+* Kinds of profiles (generic): a house profile (voice/guest, few read tools, short turns), personal profiles
+  (one per person, own memory, own secrets), an engineering profile (workspace tools, sandboxed execution), a
+  document-management profile (one connector).
+* Ownership: each account has a human owner (the person for a personal profile, an admin for house and
+  engineering profiles) and an owning plugin (the AI-Assistant plugin).
 
-1. **Upstream churn** (new major, daily canaries): pin, canary, replay tests, no private patches.
-2. **Credential isolation**: workers hold shell/SSH-capable tools; split by security domain, no shared home, no
-   broad host access, per-profile keys.
-3. **Single-writer constraint**: one replica per home, block volume, no network file system for the session DB.
-4. **Memory service consistency**: its definition and the running system must agree before anything moves.
-5. **Gateway uniqueness**: a bot token connects once; switch per channel, not "both at once".
-6. **Phishing of the secret popup**: content comes from the server record, agent text is quoted and limited;
-   only humans with the permission can fulfil.
-7. **Model credential policy**: subscription logins versus API keys per profile has been a recurring problem;
-   default is one API key per profile.
+An account of kind `agent` cannot: log in, use HTTP Basic or OIDC/LDAP, have a password, mint keys, enroll
+devices, fulfil secret requests, answer approvals, or carry the `superadmin` flag. Admins cannot mint keys or set
+passwords for it through the users API; they can disable it.
 
-## 9. Open decisions (defaults chosen) and questions for the owner
+### 4.2 Core API needed (bump B)
 
-| Question | Default |
+| API | Use in the plugin |
 |---|---|
-| Option B (managed worker) acceptable as "native", or is a fully in-process agent (option C) required? | B now, C as a scoped later extraction |
-| Which profiles and gateways must survive the migration (e.g. messenger, Telegram, Home Assistant, document management, the currently stopped profiles)? | all active profiles; stopped ones archived, not migrated |
-| Per-person isolation: separate worker per person or one shared worker with per-profile secret scoping? | separate worker for personal profiles, shared worker for house/guest |
-| Must sessions, memory and skills live in the Lyndrix database, or are volume + backup enough? | volume + backup first, plugin store as a view/export; DB backend only if later required |
-| Keep the self-improving skill/memory behaviour or control skills/memory centrally? | central control: skills reviewed in the plugin before activation |
-| Model credentials | one API key per profile; no subscription logins for workers |
-| Runner node as a single point of failure | acceptable at first; workers are rescheduled by the cluster, the plugin is pinned |
-| Cleaning up the infrastructure definition of the old container later (plain credential, host access) | yes, as part of H6 |
+| `ctx.service_accounts.ensure(name, roles, owner)` | create/update profile accounts on profile create/edit |
+| `ctx.service_accounts.mint_delegated(account, scopes, on_behalf_of, ttl ≤ 15 min)` | per tool call, in the control plane |
+| `ctx.service_accounts.issue_key(account, scopes, ttl)` | expiring key for an out-of-process client mapped to one profile (e.g. a voice client of the OpenAI-compatible endpoint) |
+| `ctx.service_accounts.revoke_keys`, `disable`, `enable`, `delete` | lifecycle |
+| `ctx.secrets.read/write/list/delete` (CAS, destroying delete, confined to `plugins/<own id>/**`) | the agent subtrees |
+| `ApiIdentity.actor`, `.on_behalf_of`, `.is_session`, `.issued_at` | route checks (fulfilment requires `is_session`) |
+
+### 4.3 Vault subtree and rights
+
+* Per agent: `plugins/lyndrix.plugin.ai_assistant/agents/<agent-id>/<name>` (KV v2 under the `lyndrix` mount),
+  plus metadata (`allowed_uses`, `disclose_to_agent`, provided_by, scope, created, last used). Model credentials
+  per profile (D-11) live there too and are used only by the egress proxy.
+* Rights: **roles on the account ∩ token scopes ∩ the acting user** (`on_behalf_of`); for `on_behalf_of =
+  none`, roles ∩ scopes and approvals for risk ≥ `write`. Tool groups of part 2 map to roles on the account.
+
+### 4.4 Lifecycle
+
+| Step | Effect |
+|---|---|
+| Create profile | `ensure` account, assign roles, create subtree, optional model key via flow B |
+| Disable | `disable`: keys and delegated tokens refused at once; schedules pause; gateway bindings stop answering; running runs fail at their next tool call |
+| Re-enable | `enable`; nothing is restored automatically except schedules the owner resumes |
+| Delete | destroy the Vault subtree (all versions) → delete memory/skills owned only by the profile → `delete` account; audit rows stay |
+
+### 4.5 The plugin's own sessions in I3
+
+Today every session acts through the shared bot account `ai-assistant` whose unscoped key is placed into the
+runner (`LYNDRIX_API_KEY`). In I3:
+
+1. A default profile account is created with `ensure`; the plugin's chat sessions run as `agent:<default
+   profile>` on behalf of the logged-in user.
+2. The agent reaches Lyndrix only through registered tools via the broker; the control plane mints a delegated
+   token per tool call. `LYNDRIX_API_URL`/`LYNDRIX_API_KEY` are removed from the runner environment and from the
+   agent instructions (`app/logic/instructions.py`).
+3. "Vault spaces" (plaintext to the agent) are removed.
+4. The bot account is disabled and its keys revoked; it is deleted after I8.
+
+Direct imports of core internals at the plugin's `origin/main`, and what replaces them:
+
+| Location (plugin `origin/main`) | Internal import | Replacement |
+|---|---|---|
+| `app/logic/access.py` `ensure_assistant_user` | `core.components.auth.logic.hashing`, `.models.User`, `core.components.database.logic.db_service` | `ctx.service_accounts.ensure` |
+| `app/logic/access.py` `issue_api_key`, `assistant_key_valid`, `revoke_assistant_keys` | `core.components.auth.logic.api_key_service` | `ctx.service_accounts.mint_delegated` / `revoke_keys`; validity checks become unnecessary |
+| `app/logic/access.py` `read_vault_space` | `core.components.vault.logic.kv_helper.read_secret_dict` | removed with the vault spaces |
+| `app/logic/service.py` `store_oauth_token` | `kv_helper.read_secret_dict`, `write_secret_dict` and `ctx._get_settings_vault_path()` | `ctx.secrets` (or the settings API); the model credential moves to the egress proxy |
+
+## 5. Integration of the external agent
+
+Decision record: [ADR-0009](adr/0009-hermes-integration.md), status **proposed – owner decision after H0**
+(D-7).
+
+### 5.1 Requirement and upstream facts
+
+The requirement: integrate the external agent **natively** into the plugin, **not through an API**, replace its
+container **completely**, and invent nothing parallel.
+
+| Topic | Fact (public upstream repository and docs) |
+|---|---|
+| License | MIT; one addendum: forks must not reuse the upstream Google OAuth client id. No CLA found. |
+| Packaging | an application, not a library: no supported wheel/sdist for `requirements.txt` installs; internal paths are not API; installation by clone and its own environment |
+| Embedding surface | `AIAgent` with injectable persistence, memory manager and callbacks; stable extension surface = its plugin API |
+| Runtime | synchronous loop; process-global tool registry; core dependencies exact-pinned and marked for Python 3.14 (Lyndrix: 3.11, vendored plugin dependencies) |
+| State | per-profile home: settings file, secrets file, persona file, SQLite session DB (only SQLite implemented), two small memory files, skill files, schedule file; one writer per home |
+| Memory service | separate project (Honcho, AGPL-3.0: API, worker, PostgreSQL/pgvector, embeddings); run unmodified as a service |
+| Cadence | daily canaries, frequent release candidates, stable 1.0.x in December 2026 |
+
+Why it is an application: upstream itself declares no library contract, pins its own dependency set and keeps
+its state in files of a home directory; embedding it means owning a fork of those internals.
+
+### 5.2 Options
+
+**A – embed as a library: rejected.** Dependency and Python collision with core, non-API internals, a
+process-global registry, a synchronous loop, and agents with shell tools inside the process that holds the
+core's DB and Vault access ([security-model.md §1](security-model.md#1-trust-model), statement 2).
+
+**C-scoped – recommended lean.** Extend the plugin's existing runtime (Claude Agent SDK loop, sessions,
+approvals) with the building blocks the external agent's profiles actually use. Costed against the features in
+use, not upstream's feature list:
+
+| Building block | Exists today | Delivered by |
+|---|---|---|
+| Agent loop, sessions, streaming | yes (runner, `ai_sessions`/`ai_messages`, SSE) | refactored in I3 (control plane `any`, run queue) |
+| Approvals with persistence and binding | in-memory in the bridge | I3 |
+| Tool access through the registry (MCP-compatible) | hard-coded catalog | I4 |
+| Profiles as identities, persona/system prompts per profile | no | I8 (identity), I9 (profile settings, persona) |
+| OpenAI-compatible endpoint for voice and Home Assistant | no | I9 (endpoint); voice session broker I6 ([ADR-0010](adr/0010-voice-home.md)) |
+| Memory (per user, family separate), import of the two memory files | no | I11 |
+| External memory service as a tool-backed service | no | I11 (tool), isolation per domain before personal use |
+| Skills (versioned, reviewed, read-only for agents) | no | I11 |
+| Schedules under a lease, one owner each | no | I11 |
+| Conversational gateway adapter (chat bot under a lease, inbound contract) | no | I11 |
+| Engineering shell in a sandboxed workload | runner container | I10 (workspaces on the one execution backend) |
+| Delegation to sub-agents | no | only if H0 shows use; otherwise not rebuilt |
+
+This is the only option that satisfies "native, not through an API, container replaced, nothing parallel".
+
+**B – managed upstream worker: only as a time-boxed bridge**, if the H0 inventory shows heavy reliance on
+upstream-only features. Consequences: a second permanent runtime and session store, policy enforced twice, and
+upstream built-in tools (terminal, file, browser, delegation, cron) bypass the Lyndrix broker. Constraints:
+image built from a pinned digest with pinned plugins; no runtime plugin or skill installs; toolset allow-lists;
+shell tools only in sandboxed engineering workloads without gateway channels; per-domain memory isolation; no
+standing profile credentials except via the egress proxy; separate provisioning (the core never gets
+workload-create rights, [ADR-0008](adr/0008-execution-backend.md)); a written exit date.
+
+### 5.3 Decision criteria
+
+| Criterion | Evidence (H0) | Favours C-scoped | Favours B |
+|---|---|---|---|
+| Gateways per profile | list of connected channels | voice endpoint + one chat bot | several messengers needed at cut-over |
+| Built-in tools actually called | tool-call counts per profile over the window | shell/file only in engineering | browser, delegation, self-scheduling in several profiles |
+| Schedules | count, who created them, delivery targets | few, owner-created | many, agent-created |
+| Skills | count, which ones loaded in the window | few, static | many, self-edited and relied on |
+| Memory backend | profiles with the external service on; size of memory files | files + service via tool suffice | deep use of upstream memory features |
+| Model/provider | model per profile, auth mode | API key per profile (D-11) possible | provider features only upstream supports |
+| Voice latency | p50/p95 per turn on the current path | plugin endpoint meets the budget in shadow (H3) | only the upstream path meets it |
+| Effort | building blocks missing after I11 | ≤ two increments | more |
+
+### 5.4 H0 inventory
+
+Read-only. Collected per profile: connected gateways, tools actually called (names and counts, no arguments),
+schedules (count, creator, target channel), skills (count; which were loaded), memory backend use (on/off,
+size), model and provider, voice latency (p50/p95 per turn).
+
+Constraint: **the container, its configuration and its deployment repository stay untouched until cut-over.**
+This program does not read them. The inventory starts only after the owner gives an explicit order on *how* it
+may be read, choosing among:
+
+| Method | Touches the running agent? | Notes |
+|---|---|---|
+| The owner runs the upstream's own export/status commands and hands over a redacted result | no (owner action) | credential values never leave the owner's hands; only names are recorded |
+| Analysis of an encrypted snapshot restored in a scratch environment without egress, gateways and schedules disabled by configuration before start | no | snapshot rules of section 6.3 apply |
+| Client-side observation: voice pipeline timings, tool-gateway logs of calls arriving from the agent | no | gives latency and tool usage without touching the agent |
+
+Output: one table per profile (no secrets, no conversation content), attached to ADR-0009 as evidence.
+
+## 6. Migration and cut-over
+
+### 6.1 Content map
+
+| Data | Today (external agent) | Target (C-scoped) | Target (B bridge) | Method |
+|---|---|---|---|---|
+| Profiles, persona prompts | per-profile settings and persona files | `ai_profiles` + service accounts | rendered worker configuration | recreate as policy; compare in shadow |
+| Credentials | per-profile secrets files | Vault agent subtrees via flow B | same, used via the egress proxy only | owner enters via flow B; rotation per D-8 |
+| Memory files | two files per profile | plugin memory (per user) | worker home | export, review with the owner, import |
+| Long-term memory | external memory service | unchanged service behind a tool, per-domain workspace | unchanged service | no move; isolation fixed first |
+| Skills | skill files per profile | plugin skills (versioned, reviewed) | worker read-only directory | convert, review, import |
+| Sessions | SQLite per profile | read-only history import (optional) | worker home | export, import as archive |
+| Schedules | schedule file per profile | `ai_schedules` under a lease | worker scheduler | recreate; one owner at a time |
+| Gateways | bot tokens, channel settings | plugin gateway adapter (one consumer per token) | worker adapter | per-channel switch |
+| Voice endpoint | upstream OpenAI-compatible server | plugin endpoint | plugin endpoint in front of the worker (allow-listed paths only) | URL switch at the client |
+
+### 6.2 Steps H0–H6
+
+| Step | Content | Exit criterion | Rollback |
+|---|---|---|---|
+| H0 Inventory | section 5.4; encrypted snapshot of the data volume (owner action) | inventory table complete; owner decides D-7 | nothing changed |
+| H1 Shadow profile | one profile recreated on the plugin (C-scoped) or as a bridge worker (B) with copied, reviewed data; no gateways, no schedules | shadow answers a fixed test set equivalent to the live profile | delete the shadow |
+| H2 Secrets and identity | credentials for the shadow entered via flow B into its subtree; audit views | no plain secret file needed by the shadow | destroy the shadow's subtree |
+| H3 Shadow traffic | one test voice client on the plugin endpoint; answers compared with the live path | agreed quality and latency (criteria table) | point the client back |
+| H4 Per-channel switch | chat bot first, voice last: disconnect on the old side, connect on the plugin; move that channel's schedules | each switch reversible within minutes | reconnect the old side, re-enable its schedules, switch the URL back |
+| H5 Soak | two weeks; old side kept stopped-but-restorable | no open regressions | restart the old side from its untouched data |
+| H6 Decommission | stop and remove the old container and helpers, remove its deployment definition (owner-approved change in the infrastructure repository), delete the snapshot after the retention, delete plain credential files | old definition removed | none after H6 (by design) |
+
+### 6.3 Safety rules
+
+* **Snapshot**: encrypted at rest, owner-only access, deleted after decommission (H6 + retention, default 30
+  days).
+* **Scratch restore**: no egress; gateways and schedules disabled by configuration **before** start.
+* **One consumer per bot token**: a token is connected on exactly one side at any time; the plugin holds it
+  under a cluster lease.
+* **One owner per schedule**: a schedule is enabled on exactly one side.
+* **Never two processes on one home directory.**
+* **Voice endpoint**: path allow-list (chat completions; run create/events if needed); approval, steer and stop
+  are never exposed; per-client credentials (expiring keys, ADR-0005) mapped to one profile, rate- and
+  cost-limited.
+* **Credential rotation at cut-over is an owner decision (D-8)**: every credential migrated out of the agent's
+  plain files has been on a host with broad access and should be rotated, ordered per channel by the owner. The
+  agents' standing rule is "never rotate"; no agent rotates anything without that order.
+
+### 6.4 Data migration rules
+
+Memory and skills are imported only after the owner reviewed them (they can carry earlier prompt injections);
+imported memory is assigned per user, family memory separately; device-derived facts are not imported; session
+archives are read-only and follow transcript retention.
+
+## 7. Review findings → where addressed
+
+| Finding | Where |
+|---|---|
+| C5 worker blast radius | 5.2 (B constraints, separate provisioning); ADR-0009 |
+| H7 popup phishing, fulfilment mechanism | 3.1 hardening table |
+| H8 no short-lived keys, root secret | 4; ADR-0005; security-model §2 |
+| H11 snapshot, endpoint proxy, rotation | 6.3 |
+| sec-M6 upstream supply chain | 5.2 (B constraints) |
+| sec-M7 flow C | 3.3 |
+| A-B2 recommendation reinterprets the requirement | 5.2, 5.3; ADR-0009 (deferred, C-scoped lean) |
+| A-M10 key model, root secret | 4.2; ADR-0005 |
+| A-M12 gateway migration | 5.2 table (gateway adapter in I11), 6.1, 6.3 (one consumer per token); details in assistant-platform.md (gateways) |
+| W7, W8 | 5.2 (B consequences), 3.1 (body handling) |
+
+## 8. Increments for this part
+
+Integrated plan and gates: [index.md](index.md).
+
+| Increment | Scope | Entry gate | Exit criteria | Tests |
+|---|---|---|---|---|
+| I5 (delivery side) | flows A and B, request records, popup in web and app, `ctx.notify` endpoint, metadata views | I3 (bump B: `ctx.secrets`, `is_session`), I4; HTTP Basic disabled (D-10) or excluded from the routes | a request fulfilled from the app ends in Vault; agent sees only the reference | I5 rows of [security-model.md §11](security-model.md#11-security-test-set) (own-password, 422 echo, wrong identity kinds); cluster race fulfil vs expiry |
+| I8 | all profiles as service accounts, sub-profile creation, subtrees, per-profile model key, lifecycle UI, audit views | I3, I5 | one non-default profile runs end-to-end as `agent:` with delegated tokens; disable stops it immediately | delegated-token matrix; I8 rows of §11; delete destroys all versions |
+| H0 | inventory per 5.4 | owner order on the reading method | inventory complete; D-7 decided | — |
+| H1–H3 | shadow profile, secrets, shadow voice traffic | D-7; for C-scoped: I9 endpoint, I11 blocks the profile uses | test set and latency criteria met | replay set; no-egress scratch check |
+| H4–H6 | per-channel switch, soak, decommission | owner sign-off per step; D-8 per channel; D-9 for the chat bot | old container removed | rollback drill per channel before the switch |
+
+Every increment: own branch and PR per repo, tests, CI green, CodeQL before the PR, independent review,
+release per Lyndrix rules, one merge = one deploy and a check; core changes to production only after sign-off.
+
+## 9. Open decisions for the owner
+
+| Id | Decision | Default used until decided |
+|---|---|---|
+| D-7 | Managed upstream worker (B) vs scoped rebuild on the plugin runtime (C-scoped) | decide after H0; lean C-scoped; B only time-boxed |
+| D-8 | Rotate every migrated credential at cut-over | yes, ordered per channel by the owner |
+| D-9 | Chat bot token stays with the notifier or moves to the assistant | one conversational bot owned by the assistant; notifications use it through the gateway adapter |
+| D-10 | Disable HTTP Basic on the API | yes before I5; until then excluded from enrollment, fulfilment and approval routes |
+| D-11 | Model credentials: API key per profile with cap vs subscription login | API key per profile + monthly cap |
+| D-12 | Owners for ntfy, the memory service, the agent runtime, Coder | one named owner each before I1 (ntfy) and before H1 (others) |
+| D-14 | Transcripts/memory/skills in the Lyndrix DB | memory, skills, schedules: DB; transcripts: DB (C-scoped) |
