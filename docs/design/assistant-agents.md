@@ -52,9 +52,9 @@ control plane ── INSERT ai_secret_requests (pending) ──► shared DB
 control plane ── ctx.notify(endpoint "secret_request") ──► bell / SSE; push if a push adapter is bound
 human (web or app, own web session) ── GET /secret-requests/{id} ──► popup rendered from the record
 human ── POST /secret-requests/{id}/fulfil (values, allowed_uses, disclose_to_agent, scope) ──► plugin
-plugin ── ctx.secrets.write(agents/<agent-id>/<name>, CAS) ──► Vault
+plugin ── ctx.secrets.write(agents/<agent-id>/secrets/<name>, CAS) ──► Vault
 plugin ── conditional UPDATE state pending → fulfilled ──► shared DB, audit row
-agent ◄── tool result {state: "fulfilled", ref: "vault:<name>"} (on its next secret_status call or run event)
+agent ◄── tool result {state: "fulfilled", ref: "secret://agent/<name>"} (on its next secret_status call or run event)
 ```
 
 Step by step:
@@ -86,7 +86,7 @@ Hardening rules (normative):
 | Purpose | shown as a quoted claim ("the agent says: …"), plain text, ≤ 280 characters, no markup or links |
 | Fixed warning | "Never enter your own Lyndrix, e-mail or bank password." – part of the popup, not configurable |
 | Own-password refusal | the server refuses any submitted value that verifies against the fulfilling user's own password hash (Argon2 verify in `asyncio.to_thread`, rate-limited per [security-model.md §9](security-model.md#9-quotas-and-abuse-limits)); users without a local password hash (OIDC/LDAP only) skip this check, which is stated in the popup |
-| Who may fulfil | a `web-session` identity (`is_session`, [security-model.md §2](security-model.md#2-principal-model)) of a human account (not kind `agent`, not `bot`) that owns the profile or holds `plugin:<ai>:agent_vault:grant` **for that workspace**; HTTP Basic, named or scoped API keys and delegated tokens are rejected |
+| Who may fulfil | a `web-session` identity (`is_session`, [security-model.md §2](security-model.md#2-principal-model)) of a human account (not kind `agent`, not `bot`) that owns the profile or holds `plugin:<ai>:secrets:provide` **for that workspace**; HTTP Basic, named or scoped API keys and delegated tokens are rejected |
 | Body handling | the fulfil and key-value routes read the raw body manually and validate it themselves (the pattern of the PIN plugin); they never use a pydantic body model, because the core registers no `RequestValidationError` handler and FastAPI's default 422 response echoes the input; errors name the field, never its value |
 | Logging | access logs carry the route and request id only; the plugin never logs bodies of these routes |
 | Quotas | ≤ 3 pending per agent, 10 per agent per day, a duplicate pending name collapses into the existing request |
@@ -193,7 +193,7 @@ passwords for it through the users API; they can disable it.
 
 ### 4.3 Vault subtree and rights
 
-* Per agent: `plugins/lyndrix.plugin.ai_assistant/agents/<agent-id>/<name>` (KV v2 under the `lyndrix` mount),
+* Per agent: `plugins/lyndrix.plugin.ai_assistant/agents/<agent-id>/secrets/<name>` (KV v2 under the `lyndrix` mount; workspace-scoped secrets under `…/workspaces/<workspace-id>/secrets/<name>`, part 2),
   plus metadata (`allowed_uses`, `disclose_to_agent`, provided_by, scope, created, last used). Model credentials
   per profile (D-11) live there too and are used only by the egress proxy.
 * Rights: **roles on the account ∩ token scopes ∩ the acting user** (`on_behalf_of`); for `on_behalf_of =
@@ -269,7 +269,7 @@ use, not upstream's feature list:
 | Approvals with persistence and binding | in-memory in the bridge | I3 |
 | Tool access through the registry (MCP-compatible) | hard-coded catalog | I4 |
 | Profiles as identities, persona/system prompts per profile | no | I8 (identity), I9 (profile settings, persona) |
-| OpenAI-compatible endpoint for voice and Home Assistant | no | I9 (endpoint); voice session broker I6 ([ADR-0010](adr/0010-voice-home.md)) |
+| OpenAI-compatible endpoint for voice and Home Assistant | no | I11 (endpoint); voice session broker I6 ([ADR-0010](adr/0010-voice-home.md)) |
 | Memory (per user, family separate), import of the two memory files | no | I11 |
 | External memory service as a tool-backed service | no | I11 (tool), isolation per domain before personal use |
 | Skills (versioned, reviewed, read-only for agents) | no | I11 |
@@ -393,7 +393,7 @@ Integrated plan and gates: [index.md](index.md).
 | I5 (delivery side) | flows A and B, request records, popup in web and app, `ctx.notify` endpoint, metadata views | I3 (bump B: `ctx.secrets`, `is_session`), I4; HTTP Basic disabled (D-10) or excluded from the routes | a request fulfilled from the app ends in Vault; agent sees only the reference | I5 rows of [security-model.md §11](security-model.md#11-security-test-set) (own-password, 422 echo, wrong identity kinds); cluster race fulfil vs expiry |
 | I8 | all profiles as service accounts, sub-profile creation, subtrees, per-profile model key, lifecycle UI, audit views | I3, I5 | one non-default profile runs end-to-end as `agent:` with delegated tokens; disable stops it immediately | delegated-token matrix; I8 rows of §11; delete destroys all versions |
 | H0 | inventory per 5.4 | owner order on the reading method | inventory complete; D-7 decided | — |
-| H1–H3 | shadow profile, secrets, shadow voice traffic | D-7; for C-scoped: I9 endpoint, I11 blocks the profile uses | test set and latency criteria met | replay set; no-egress scratch check |
+| H1–H3 | shadow profile, secrets, shadow voice traffic | D-7; for C-scoped: the I11 blocks the profile uses, including the endpoint | test set and latency criteria met | replay set; no-egress scratch check |
 | H4–H6 | per-channel switch, soak, decommission | owner sign-off per step; D-8 per channel; D-9 for the chat bot | old container removed | rollback drill per channel before the switch |
 
 Every increment: own branch and PR per repo, tests, CI green, CodeQL before the PR, independent review,

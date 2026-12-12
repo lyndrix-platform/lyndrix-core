@@ -365,7 +365,8 @@ plugin's tools are not offered (fail closed).
    route's own permission check runs against the delegated identity. The token never leaves the process.
 8. **Result scrubbing**: resolved values (and their base64/hex/URL-encoded forms) are replaced, credential
    formats redacted, size capped, device values summarised; scrubbing is hygiene, not a boundary.
-9. **Audit**: one row in `ai_tool_calls` with the shared envelope `{ts, actor, on_behalf_of, channel,
+9. **Audit**: one row in `ai_tool_audit` (approvals: `ai_approval_audit`; secrets: `ai_secret_audit`; workloads and
+   egress: `ai_sandbox_audit`; [security-model.md, section 7](security-model.md)) with the shared envelope `{ts, actor, on_behalf_of, channel,
    workspace, action: "tool:<plugin>/<name>", target, outcome, request_id}` plus `approval_id`; no
    argument values for secrets or device data.
 10. The result goes back to the bridge as the tool result.
@@ -455,7 +456,7 @@ boundary against plugins (plugins are trusted code).
 `secret:resolve|deny|disclose`, `target` = reference name and use; never a value.
 
 **Removed in I3.** Routes `/vault/spaces` and `/vault/spaces/{space}`, the setting `vault_spaces`, the
-permission `agent_vault` and the `kv_helper` imports. Between I3 and I5 only the model and git credentials
+permission `agent_vault` (providing secrets uses the new permission `secrets:provide`, part 3) and the `kv_helper` imports. Between I3 and I5 only the model and git credentials
 configured in the egress proxy are available to runs; other values come back as references in I5.
 
 **Fail closed.** Vault unreachable → resolution fails → the tool call fails with an error that contains
@@ -710,9 +711,10 @@ Integrated order, gates common to all increments, verification and operations: [
 | **I3** control plane | `placement="any"`; run queue + orphan sweep; per-run containers on the Docker backend; egress proxy with model/git injection, allow-list, spend caps; persisted approvals with binding; principal model in tool calls; runs as `agent:<profile>`; bot credential and `LYNDRIX_API_KEY` removed; Vault spaces removed | core (bump B), ai-assistant | G0 done; ADR-0004..0008 accepted | chat works on every instance; killing the runner pauses runs and nothing else; no Lyndrix credential in any container (probe) |
 | **I4** tool platform | `ai_tools_route` + `GET /api/ai/tools`; broker; generated MCP with stable names; adopters orchestrator, monitoring, ITSM, docker manager | core (field in bump B), ai-assistant, 4 plugins | I3 | catalog generated; names stable; a plugin without descriptors is not callable |
 | **I5** broker side | `ai_secrets`, references, `allowed_uses`, substitution in arguments and at the proxy, disclosure, audit, destroying delete (delivery flows: part 3) | ai-assistant | I3, I4 | red-team set green |
+| **I6** voice session broker (plugin side) | `POST /voice/session`, ticket key, public key for the voice server; the wall dashboard becomes a client; the pipeline's brain is unchanged until the cut-over (part 3) | ai-assistant, wall-dashboard | I3; external gate: ticket verification and push-to-talk in the voice server | a ticket issued on any instance is accepted once by the voice server; replay and wrong audience are refused |
 | **I9** chat product v1 | renderer/composer package, attachments in the DB, roles, sharing, admin metadata view, usage view, app picker/share target | ai-assistant, lyndrix-ui, lyndrix-app | I3 | attachments work across instances; admin cannot read others' content |
 | **I10** workspaces/tasks | workspaces, members, tasks, findings, coding runs, development-host environment with restrictions | ai-assistant | I3, I4, I5 | a task runs end-to-end in its own container with a branch result; development host refused for shared workspaces |
-| **I11** memory/skills/schedules/gateways | memory with confirmation, skills review, schedules under lease, inbound contract, one bot connection under lease, OpenAI-compatible endpoint, voice broker | ai-assistant | I8, ADR-0009 decision | one schedule fires exactly once with 2 instances; endpoint passes the voice client contract test |
+| **I11** memory/skills/schedules/gateways | memory with confirmation, skills review, schedules under lease, inbound contract, one bot connection under lease, OpenAI-compatible endpoint (the brain) | ai-assistant | I8, ADR-0009 decision | one schedule fires exactly once with 2 instances; endpoint passes the voice client contract test |
 
 **Tests.** Plugin logic with mocked `ctx`; the cluster test bench (two cores) for claim, fencing, orphan
 sweep, approval races and schedule firing; a broker matrix (rights × risk × channel × `on_behalf_of`); and

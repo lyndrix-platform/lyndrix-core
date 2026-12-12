@@ -46,8 +46,8 @@ Increments: G0 spikes, I1 push, I2 consent + location, I2b more sensors, I6 voic
 |---|---|---|
 | Push notifications backend to phone via the app | 9, 6 | I1 |
 | Sensors on demand, not live; or explicitly configured | 7, 8; "explicitly configured" = per-request grant, scheduled mode deferred (15) | I2, I2b |
-| Settings status list: shared on/off, last request, who asked | 7.5 | I2 |
-| Jarvis on the phone via push-to-talk, STT, dispatch, TTS | 11 (client side), [ADR-0010](adr/0010-voice-home.md) | I6 |
+| Settings status list: shared on/off, last request, who asked | 7.3 | I2 |
+| The assistant by voice on the phone: push-to-talk, speech-to-text, dispatch, text-to-speech | 11 (client side), [ADR-0010](adr/0010-voice-home.md) | I6 |
 | Wake word | out of scope, replaced by assistant gesture + push-to-talk (1, 11) | I6, I7 |
 | PIN elevation "as before" | not on phones in v1 (11, D-6) | later |
 | Assistant role: app appears in the system assistant list only while a plugin uses the feature; no dialog of its own | 11.3 | G0, I7 |

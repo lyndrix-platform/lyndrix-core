@@ -25,7 +25,7 @@
 * The AI-Assistant plugin already has an agent loop (Claude Agent SDK in the runner), sessions persisted in
   `ai_sessions`/`ai_messages`, approvals with a policy engine, SSE and an MCP endpoint (analysis 02 §A).
 * Evidenced in use on the external agent (operator notes, analysis 02 §C and 03 §4; to be confirmed by H0): an
-  OpenAI-compatible endpoint used by the voice pipeline, a conversational Discord bot, one documented scheduled
+  OpenAI-compatible endpoint used by the voice pipeline, a conversational chat-messenger bot, one documented scheduled
   job, small memory files plus the external memory service on some profiles, shell access over SSH in an
   engineering profile. A skill inventory does not exist.
 

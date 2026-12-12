@@ -63,7 +63,7 @@ G0 verify and decide ─┬─► I1 push to phone ─► I2 consent + location 
                       │        │
                       │        └──────────────► I6 voice on phone ─► I7 assistant listing
                       │                              ▲
-                      │                              │ voice broker lives in the assistant plugin (I3)
+                      │                              │ voice session broker lives in the assistant plugin (needs I3)
                       └─► I3 assistant control plane ─► I4 tool platform ─► I5 secret delivery + broker
                                                               │                    │
                                                               ▼                    ▼
@@ -90,7 +90,7 @@ G0 verify and decide ─┬─► I1 push to phone ─► I2 consent + location 
 | **I3** | Assistant control plane on every instance and run queue on runners; persisted approvals bound to arguments; a default profile account, sessions act as that agent on behalf of the user through delegated tokens; no Lyndrix key in the agent container; plaintext vault spaces removed | core, ai-assistant | **bump B** | chat works on every instance; runner loss pauses runs only; red-team set for the broker green |
 | **I4** | Tool registry: descriptors from plugins, core index, generated MCP endpoint; first adopters | core (index, in bump B), ai-assistant, adopter plugins | bump B | generated catalogue replaces the hard-coded one; names stable |
 | **I5** | Secret popup and key-value editor; broker substitution with allowed uses; egress proxy for model and git credentials | ai-assistant, UI, app (popup) | bump B | leak tests green |
-| **I6** | Voice session broker and chat endpoint in the assistant plugin; push-to-talk on the phone (external gate: one additive message in the voice pipeline's protocol) | ai-assistant, app, UI | none | one voice turn on the phone at house level |
+| **I6** | Voice session broker (tickets) in the assistant plugin; push-to-talk on the phone. External gate: ticket verification and one additive push-to-talk message in the voice pipeline. The pipeline's chat endpoint stays where it is until the cut-over; the plugin's own endpoint arrives in I11 | ai-assistant, app, UI | none | one voice turn on the phone at house level |
 | **I7** | Android assistant listing driven by the runtime capability | app | none | the app appears in and disappears from the system list with the capability, or the accepted fallback is documented |
 | **I8** | Every profile as its own service account with lifecycle and its own vault subtree; audit envelope everywhere | core (in bump B), ai-assistant | bump B | one profile runs end to end as `agent:` with expiring credentials |
 | **H0** | Read-only inventory of the external agent's actual use, on the owner's order | none | none | inventory report; ADR-0009 decided |
@@ -181,3 +181,4 @@ The design uses the stated default until the owner decides otherwise. Details ar
 | D-14 | Where transcripts, memory and skills live | In the Lyndrix database | 2, 3 |
 | D-15 | Reference phone and who runs the device checklists | The owner's phone; checklists run by the owner | 1 |
 | D-16 | How the inventory H0 may read the external agent's actual use without touching it | The owner runs the upstream export and status commands and hands over a redacted result | 3 |
+| D-17 | Administrators see only metadata of other people's conversations (today they can read all sessions) | Yes, from I9 | 2 |
